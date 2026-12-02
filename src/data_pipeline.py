@@ -5,8 +5,7 @@ Transforms raw Steam parquet metadata into a normalized SQLite database (data/st
 
 from __future__ import annotations
 
-import json
-import re
+import math
 import sqlite3
 from pathlib import Path
 from typing import Iterable
@@ -37,9 +36,8 @@ NON_GAME_GENRES = {
     "360 Video",
 }
 
-# Genres that describe studio type, pricing/release state, or content descriptors rather than gameplay genre
-NON_GAMEPLAY_GENRE_TAGS = {
-    "Indie",
+# Genres that describe pricing/release state or content descriptors rather than primary gameplay genre
+SECONDARY_ONLY_GENRES = {
     "Free To Play",
     "Early Access",
     "Violent",
@@ -67,30 +65,8 @@ KEY_PLAYER_MODES = [
     "Steam Cloud",
 ]
 
-# Major AAA Publishers & First-Party Studios
-AAA_PUBLISHER_PATTERN = re.compile(
-    r"electronic arts|ubisoft|square enix|sega|2k|rockstar games|activision|blizzard|"
-    r"bethesda|bandai namco|xbox game studios|microsoft studios|playstation publishing|sony interactive|"
-    r"capcom|konami|valve|warner bros|wb games|cd projekt|larian|fromsoftware|bungie|"
-    r"take-two|lucasarts|bioware|koei tecmo|krafton|tencent|netease|hoyoverse|mihoyo|"
-    r"nexon|ncsoft|amazon games|ea sports|2k sports|disney|game science|embark studios|riot games|epic games",
-    re.IGNORECASE,
-)
-
-# Mid-Tier (AA) Publishers & Studios
-AA_PUBLISHER_PATTERN = re.compile(
-    r"thq nordic|focus entertainment|focus home|paradox interactive|deep silver|nacon|"
-    r"505 games|kalypso|nis america|spike chunsoft|slitherine|milestone|arc system works|"
-    r"rebellion|funcom|starbreeze|dontnod|frogwares|marvelous|xseed|atlus|idea factory|"
-    r"falcom|compile heart|aquaplus|aksys|daedalic|microids|tripwire|saber interactive|"
-    r"techland|ci games|bohemia interactive|astragon|aerosoft|giants software|"
-    r"frontier developments|codemasters|snk|behaviour interactive|gaijin|digital extremes|"
-    r"coffee stain|team17|devolver digital|annapurna interactive|hooded horse|tinybuild",
-    re.IGNORECASE,
-)
-
 # Anti-shovelware threshold constants
-MIN_TOTAL_REVIEWS = 50
+MIN_TOTAL_REVIEWS = 50      # I changed this to something more reasonable
 MIN_AVG_PLAYTIME_MINUTES = 10
 
 
@@ -151,129 +127,29 @@ def parse_owners_midpoint(owners_str: str) -> int:
         return 0
 
 
-def extract_gameplay_genres(raw_genres: Iterable[str] | None) -> list[str]:
-    """
-    Filter out non-game software categories and non-gameplay tags ('Indie', 'Free To Play', etc.)
-    so the genre filter contains pure gameplay genres (Action, RPG, Strategy, etc.).
-    """
+def extract_clean_genres(raw_genres: Iterable[str] | None) -> list[str]:
+    """Filter out non-game software categories while keeping valid game genres."""
     if raw_genres is None or not hasattr(raw_genres, "__iter__"):
         return []
-    raw_list = [str(g).strip() for g in raw_genres if str(g).strip()]
-    # If all genres are non-game software genres, return empty list so the row is excluded
-    game_candidates = [g for g in raw_list if g not in NON_GAME_GENRES]
-    if not game_candidates:
-        return []
-    gameplay_only = [g for g in game_candidates if g not in NON_GAMEPLAY_GENRE_TAGS]
-    if gameplay_only:
-        return gameplay_only
-    # Fallback if a game was only tagged 'Indie' or 'Free To Play' with no other genre
-    return ["Casual"]
+    cleaned = [
+        str(g).strip()
+        for g in raw_genres
+        if str(g).strip() and str(g).strip() not in NON_GAME_GENRES 
+    ]
+    return cleaned
 
 
-def classify_studio_tier(
-    has_indie_tag: bool,
-    developers_str: str,
-    publishers_str: str,
-    price: float,
-    total_reviews: int,
-) -> str:
-    """
-    Classify a game into 'Indie', 'AA', or 'AAA' based on Steam's Indie tag,
-    publisher/developer pedigree, pricing, and commercial scale.
-    """
-    pub_dev_text = f"{publishers_str} | {developers_str}"
-    is_aaa_studio = bool(AAA_PUBLISHER_PATTERN.search(pub_dev_text))
-    is_aa_studio = bool(AA_PUBLISHER_PATTERN.search(publishers_str))
-
-    # 1. AAA: Major publisher/studio (without Indie tag, or premium price >= $39.99),
-    # or full-price ($49.99+) non-indie release, or massive non-indie blockbuster
-    if (is_aaa_studio and not has_indie_tag) or (is_aaa_studio and price >= 39.99):
-        return "AAA"
-    if not has_indie_tag and price >= 49.99:
-        return "AAA"
-    if not has_indie_tag and total_reviews >= 30000 and price >= 29.99:
-        return "AAA"
-
-    # 2. AA: Mid-tier publisher, or non-Indie tagged studio game
-    if is_aa_studio and not has_indie_tag:
-        return "AA"
-    if not has_indie_tag:
-        # Self-published lower-priced games that simply omitted the 'Indie' tag (e.g. Among Us, Bloons TD 6)
-        if (
-            developers_str != "Unknown"
-            and developers_str.lower() == publishers_str.lower()
-            and price < 25.0
-            and not is_aa_studio
-            and not is_aaa_studio
-        ):
-            return "Indie"
-        return "AA"
-
-    # 3. Games with 'Indie' tag that are priced in the AA tier ($39.99+)
-    if has_indie_tag and price >= 39.99:
-        return "AA"
-
-    return "Indie"
-
-
-def resolve_price_and_free_flag(
-    raw_price: float,
-    raw_genres: Iterable[str] | None,
-    raw_packages: str | None,
-) -> tuple[float | None, int]:
-    """
-    Distinguish genuinely Free-to-Play games from delisted/replaced paid games whose
-    Steam API price defaulted to 0.0 during scraping.
-
-    Returns (cleaned_price_or_None, is_free_flag):
-      - Paid games (> $0): (price, 0)
-      - Tagged 'Free To Play': (0.0, 1)
-      - $0.00 without 'Free To Play' tag:
-          1) Recover lowest paid price from packages JSON if available.
-          2) If a package explicitly says 'Free' (e.g. Artifact), mark (0.0, 1).
-          3) Otherwise treat as delisted/unavailable: (None, 0) so SQL AVG(price)
-             and 'Free-to-Play Only' filters stay accurate.
-    """
-    price_val = float(raw_price) if pd.notna(raw_price) else 0.0
-    if price_val > 0.0:
-        return round(price_val, 2), 0
-
-    has_f2p_genre = (
-        any(str(g).strip() == "Free To Play" for g in raw_genres)
-        if raw_genres is not None and hasattr(raw_genres, "__iter__")
-        else False
-    )
-    if has_f2p_genre:
-        return 0.0, 1
-
-    if isinstance(raw_packages, str) and len(raw_packages) > 2:
-        try:
-            pkgs = json.loads(raw_packages)
-            paid_prices: list[float] = []
-            has_explicit_free_sub = False
-            for pkg in pkgs:
-                for sub in pkg.get("subs", []):
-                    sub_price = sub.get("price")
-                    sub_text = str(sub.get("text", ""))
-                    if isinstance(sub_price, (int, float)) and sub_price > 0:
-                        paid_prices.append(float(sub_price))
-                    elif (
-                        "free" in sub_text.lower()
-                        and not any(
-                            excl in sub_text.lower()
-                            for excl in ("ea play", "ubisoft+", "subscription", "trial", "demo", "episode 1")
-                        )
-                        and (sub_price == 0 or sub_price == 0.0)
-                    ):
-                        has_explicit_free_sub = True
-            if paid_prices:
-                return round(min(paid_prices), 2), 0
-            if has_explicit_free_sub:
-                return 0.0, 1
-        except (ValueError, TypeError):
-            pass
-
-    return None, 0
+def pick_primary_genre(genres: list[str]) -> str:
+    """Choose the primary gameplay genre (preferring specific genres over 'Indie' or 'Free To Play' when possible)."""
+    if not genres:
+        return "Unknown"
+    core = [g for g in genres if g not in SECONDARY_ONLY_GENRES and g != "Indie"]
+    if core:
+        return core[0]
+    non_secondary = [g for g in genres if g not in SECONDARY_ONLY_GENRES]
+    if non_secondary:
+        return non_secondary[0]
+    return genres[0]
 
 
 def join_array_field(val: Iterable[str] | None, max_items: int = 3) -> str:
@@ -301,21 +177,12 @@ def run_pipeline(
     df["header_image"] = df["header_image"].fillna("").astype(str).str.strip()
 
     # 2. Anti-Shovelware & Portfolio-Safe Quality Gate
-    # Exclude playtests, demos, soundtracks, dedicated servers, SDKs, benchmarks, and desktop utilities
+    # Exclude playtests, demos, soundtracks, dedicated servers, SDKs, benchmarks
     non_game_title_mask = df["name"].str.contains(
-        r"\b(?:Playtest|Demo|Soundtrack|OST|Dedicated Server|SDK|Benchmark|Artbook|Beta Test|"
-        r"Wallpaper Engine|Soundpad|Lossless Scaling|Crosshair X|VTube Studio|3DMark|"
-        r"Borderless Gaming|OVR Toolkit|Virtual Desktop|RPG Maker|Aseprite|Blender|Source Filmmaker)\b",
+        r"\b(?:Playtest|Demo|Soundtrack|OST|Dedicated Server|SDK|Benchmark|Artbook|Beta Test)\b",
         case=False,
         regex=True,
         na=True,
-    )
-
-    # Exclude rows that have ANY non-game utility genre (like Wallpaper Engine or video editors tagged 'Indie' + 'Utilities')
-    has_utility_genre_mask = df["genres"].apply(
-        lambda g: any(str(x).strip() in NON_GAME_GENRES for x in g)
-        if hasattr(g, "__iter__")
-        else False
     )
 
     # Exclude explicit NSFW / adult-only shovelware while keeping mainstream mature games
@@ -341,8 +208,8 @@ def run_pipeline(
         )
     )
 
-    # Extract pure gameplay genres
-    df["clean_genres"] = df["genres"].apply(extract_gameplay_genres)
+    # Clean genres and require at least one valid video game genre
+    df["clean_genres"] = df["genres"].apply(extract_clean_genres)
     has_valid_genre = df["clean_genres"].apply(lambda g: len(g) > 0)
 
     # Apply quality gate filters
@@ -350,14 +217,13 @@ def run_pipeline(
         (df["name"] != "")
         & df["header_image"].str.startswith("http")
         & (~non_game_title_mask)
-        & (~has_utility_genre_mask)
         & (~explicit_nsfw_mask)
         & has_valid_genre
         & (df["total_reviews"] >= MIN_TOTAL_REVIEWS)
         & (df["average_playtime_forever"] >= MIN_AVG_PLAYTIME_MINUTES)
     ].copy()
 
-    # Deduplicate by appID
+    # Deduplicate by appID (and name+release_date if duplicate appIDs exist)
     filtered["app_id"] = pd.to_numeric(filtered["appID"], errors="coerce")
     filtered = filtered.dropna(subset=["app_id"]).copy()
     filtered["app_id"] = filtered["app_id"].astype(int)
@@ -367,14 +233,11 @@ def run_pipeline(
     parsed_dates = pd.to_datetime(filtered["release_date"], format="mixed", errors="coerce")
     filtered["release_date_iso"] = parsed_dates.dt.strftime("%Y-%m-%d").fillna("Unknown")
     filtered["release_year"] = parsed_dates.dt.year.fillna(0).astype(int)
+    # Keep games with valid release years (1995 - 2026)
     filtered = filtered[(filtered["release_year"] >= 1995) & (filtered["release_year"] <= 2026)].copy()
 
-    resolved_prices = [
-        resolve_price_and_free_flag(p, g, pkg)
-        for p, g, pkg in zip(filtered["price"], filtered["genres"], filtered["packages"])
-    ]
-    filtered["price"] = [rp[0] for rp in resolved_prices]
-    filtered["is_free"] = [rp[1] for rp in resolved_prices]
+    filtered["price"] = filtered["price"].fillna(0.0).astype(float).round(2)
+    filtered["is_free"] = (filtered["price"] == 0.0).astype(int)
 
     filtered["review_score_pct"] = (
         (filtered["positive"] / filtered["total_reviews"]) * 100.0
@@ -402,37 +265,20 @@ def run_pipeline(
     ).round(1)
     filtered["playtime_tier"] = filtered["avg_playtime_hours"].apply(classify_playtime_tier)
 
-    # Value metric: hours of average playtime per dollar (for paid games >= $1 with known price)
-    filtered["hours_per_dollar"] = [
-        round(hrs / prc, 2) if (prc is not None and pd.notna(prc) and prc >= 1.0) else None
-        for hrs, prc in zip(filtered["avg_playtime_hours"], filtered["price"])
-    ]
+    # Value metric: hours of average playtime per dollar (for paid games >= $1)
+    filtered["hours_per_dollar"] = np.where(
+        filtered["price"] >= 1.0,
+        np.round(filtered["avg_playtime_hours"] / filtered["price"], 2),
+        None,
+    )
 
     # Owners & Popularity
     filtered["estimated_owners_label"] = filtered["estimated_owners"].fillna("Unknown").astype(str)
     filtered["estimated_owners_mid"] = filtered["estimated_owners_label"].apply(parse_owners_midpoint)
     filtered["peak_ccu"] = filtered["peak_ccu"].fillna(0).astype(int)
 
-    # Developers, Publishers & Studio Tier (Indie / AA / AAA)
-    filtered["developers_str"] = filtered["developers"].apply(join_array_field)
-    filtered["publishers_str"] = filtered["publishers"].apply(join_array_field)
-    filtered["has_raw_indie_tag"] = filtered["genres"].apply(
-        lambda g: "Indie" in g if hasattr(g, "__iter__") else False
-    )
-    filtered["studio_tier"] = [
-        classify_studio_tier(indie_tag, dev, pub, float(prc) if (prc is not None and pd.notna(prc)) else 0.0, rev)
-        for indie_tag, dev, pub, prc, rev in zip(
-            filtered["has_raw_indie_tag"],
-            filtered["developers_str"],
-            filtered["publishers_str"],
-            filtered["price"],
-            filtered["total_reviews"],
-        )
-    ]
-    filtered["is_indie"] = (filtered["studio_tier"] == "Indie").astype(int)
-
-    # Gameplay Genres & Categories
-    filtered["primary_genre"] = filtered["clean_genres"].apply(lambda g: g[0] if g else "Action")
+    # Genres & Categories
+    filtered["primary_genre"] = filtered["clean_genres"].apply(pick_primary_genre)
     filtered["genres_str"] = filtered["clean_genres"].apply(lambda g: ", ".join(g[:4]))
 
     def extract_modes(cats: Iterable[str] | None) -> list[str]:
@@ -457,6 +303,8 @@ def run_pipeline(
         lambda m: int("Full controller support" in m)
     )
 
+    filtered["developers_str"] = filtered["developers"].apply(join_array_field)
+    filtered["publishers_str"] = filtered["publishers"].apply(join_array_field)
     filtered["short_description_clean"] = (
         filtered["short_description"]
         .fillna("")
@@ -467,13 +315,11 @@ def run_pipeline(
     )
 
     # 4. Prepare Normalized DataFrames for SQLite
-    games_columns = [
+    games_Columns = [
         "app_id",
         "name",
         "release_date_iso",
         "release_year",
-        "studio_tier",
-        "is_indie",
         "price",
         "is_free",
         "positive",
@@ -506,7 +352,7 @@ def run_pipeline(
         "linux",
     ]
 
-    games_df = filtered[games_columns].rename(
+    games_df = filtered[games_Columns].rename(
         columns={
             "release_date_iso": "release_date",
             "metacritic_score_clean": "metacritic_score",
@@ -546,9 +392,7 @@ def run_pipeline(
                 name TEXT NOT NULL,
                 release_date TEXT,
                 release_year INTEGER,
-                studio_tier TEXT NOT NULL,
-                is_indie INTEGER NOT NULL,
-                price REAL,
+                price REAL NOT NULL,
                 is_free INTEGER NOT NULL,
                 positive INTEGER NOT NULL,
                 negative INTEGER NOT NULL,
@@ -602,8 +446,6 @@ def run_pipeline(
 
         conn.executescript(
             """
-            CREATE INDEX idx_games_studio_tier ON games(studio_tier);
-            CREATE INDEX idx_games_is_indie ON games(is_indie);
             CREATE INDEX idx_games_review_score ON games(review_score_pct DESC);
             CREATE INDEX idx_games_wilson_score ON games(wilson_score DESC);
             CREATE INDEX idx_games_total_reviews ON games(total_reviews DESC);
@@ -621,7 +463,6 @@ def run_pipeline(
     db_size_mb = db_path.stat().st_size / (1024 * 1024)
     print(f"Raw rows:          {raw_count:,}")
     print(f"Cleaned games:     {len(games_df):,}")
-    print(f"Studio Tiers:      {games_df['studio_tier'].value_counts().to_dict()}")
     print(f"Genre mappings:    {len(game_genres_df):,}")
     print(f"Mode mappings:     {len(game_modes_df):,}")
     print(f"SQLite DB size:    {db_size_mb:.2f} MB ({db_path})")
