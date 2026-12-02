@@ -2,7 +2,7 @@
 
 An interactive data analytics dashboard built with **Python**, **SQL (`sqlite3`)**, **Plotly**, and **Streamlit** to help players and analysts explore **20,316 curated Steam video games** by studio tier (`Indie`, `AA`, `AAA`), gameplay genre, player mode, playtime engagement, pricing value, and player vs. critic reception.
 
-> **Status:** Active development — Phases 1–3 complete (Data Pipeline, SQL Query Engine, & Interactive Game Explorer). Phases 4–6 (Scatter Plot Analytics, Genre & Studio Landscape, and Streamlit Community Cloud Deployment) are queued next.
+> **Status:** Active development — Phases 1–4 complete (Data Pipeline, SQL Query Engine, Interactive Game Explorer, & Value vs. Reception Scatter Plot). Phases 5–6 (Genre & Studio Landscape and Streamlit Community Cloud Deployment) are queued next.
 
 ---
 
@@ -15,7 +15,7 @@ This project is designed as a public, link-ready portfolio piece (built to be sh
 
 ---
 
-## What Has Been Built So Far (Phases 1–3)
+## What Has Been Built So Far (Phases 1–4)
 
 ### Phase 1: Data Cleaning & Anti-Shovelware Pipeline (`src/data_pipeline.py`)
 Source dataset: Public Steam Games Dataset (`FronkonGames/steam-games-dataset`, **124,146** raw rows).
@@ -55,16 +55,21 @@ Implemented read-only parameterized SQL functions:
   - Virtualized `st.dataframe` displaying **all matching games** with clickable column-header sorting, mini Steam cover art thumbnails (`ImageColumn`), User Score progress bars, Metacritic, Playtime, Price (`$XX.XX`, `$0.00` for Free, `—` for Delisted), and direct Steam Store links.
   - **Clean Row-Click Modal (`@st.dialog`):** Nothing pops up on initial page load; clicking any row opens a centered **Game Details** modal with full cover art, developer/publisher, description, 6-metric stats grid (including `Value: hrs/$`), and `"Open on Steam Store ↗"` link — plus a contextual **`🔍 View more details`** button above the table.
 
+### Phase 4: Tab 2 — Value vs. Reception Scatter Plot (`src/charts.py`, `app.py`)
+- **4 One-Click User Score Preset Story Buttons:**
+  1. **⏱️ Playtime vs. User Score** (log-scaled playtime + median quadrant guides for *Quick Gems* vs. *Endless Favorites*)
+  2. **💵 Price vs. User Score** (linear USD price + median quadrant guides for *Budget Gems* vs. *Acclaimed Premium*)
+  3. **⭐ Reviews vs. User Score** (log-scaled review volume + median quadrant guides for *Hidden Gems* vs. *Mainstream Classics*)
+  4. **🎯 Critic vs. User Score** (Metacritic vs. Steam players with a `y = x` parity diagonal and dynamic *Players > Critics* split)
+- **Collapsible `⚙️ Customize Axes & Display` Panel:** Lets visitors swap X/Y metrics across 10 numeric dimensions, color by `Studio Tier`, `Primary Genre`, `Steam Rating Tier`, `Playtime Tier`, or continuous `User Score (%)`, scale bubbles by `Total Reviews`, `Peak Players`, `Avg Playtime`, `User Score (%)`, or `Uniform Size`, toggle log scales/reference guides, and adjust WebGL point density (**Top 1,500** default up to **All matching games**).
+- **Unified Click-to-Modal Details:** Clicking any scatter point opens the same **Game Details** modal as Tab 1, backed by independent per-tab selection state and a single modal gate so Tabs 1 and 2 never collide.
+
 ---
 
-## Upcoming Roadmap (Phases 4–6)
+## Upcoming Roadmap (Phases 5–6)
 
-- [ ] **Phase 4 — Tab 2 (`📈 Value vs. Reception Scatter`):**
-  - Interactive Plotly scatter plot with **1-click Preset Story Buttons**:
-    1. *Playtime vs. Score* (engagement vs. player praise)
-    2. *Price vs. Score* (budget gems vs. premium titles)
-    3. *Critic vs. Player Score* (Metacritic vs. Steam user consensus)
-  - Optional collapsed **"Customize Axes"** toggle for visitors who want to explore custom X/Y/Size/Color dimensions.
+- [x] **Phase 4 — Tab 2 (`📈 Value vs. Reception Scatter`):**
+  - Interactive WebGL Plotly scatter plot with **4 one-click User Score Preset Story Buttons**, collapsible **Customize Axes & Display** controls, analytical quadrant/parity overlays, and click-to-modal Game Details.
 - [ ] **Phase 5 — Tab 3 (`🗺️ Genre & Studio Landscape`):**
   - **Horizontal Genre Ranking Bar Chart** by user-chosen metric (`Avg Playtime`, `User Score %`, `Avg Price`, `Value hrs/$`, or `Game Count`).
   - **Genre Bubble Matrix** (`Avg Playtime` vs. `Avg User Score`, sized by `Number of Games`).
@@ -84,6 +89,7 @@ video_game_dashdashboard/
 ├── data/
 │   └── steam_games.db       # Cleaned, indexed SQLite database (20,316 games)
 ├── src/
+│   ├── charts.py            # Phase 4+: Reusable Plotly charting engine, presets & design tokens
 │   ├── data_pipeline.py     # Phase 1: Python ETL, anti-shovelware gate, studio tiers & price cleaning
 │   └── sql_queries.py       # Phase 2: Read-only parameterized SQL query engine & SQL formatter
 ├── app.py                   # Phase 3+: Streamlit web application

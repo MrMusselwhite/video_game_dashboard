@@ -10,6 +10,14 @@ import html
 import math
 import streamlit as st
 
+from src.charts import (
+    SCATTER_COLOR_OPTIONS,
+    SCATTER_NUMERIC_METRICS,
+    SCATTER_PRESETS,
+    SCATTER_SIZE_OPTIONS,
+    build_scatter_figure,
+    detect_matching_preset,
+)
 from src.sql_queries import (
     SORT_COLUMNS,
     GameFilterParams,
@@ -317,6 +325,52 @@ def inject_design_system_css() -> None:
             color: var(--color-text);
         }
 
+        /* Tab 2 Scatter Story Strip */
+        .scatter-story-card {
+            background-color: var(--color-surface);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            padding: 0.75rem 1rem;
+            margin: 0.35rem 0 0.75rem 0;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .scatter-story-card__title {
+            font-weight: 600;
+            font-size: 0.98rem;
+            color: var(--color-text);
+            margin: 0 0 0.15rem 0;
+        }
+
+        .scatter-story-card__sub {
+            font-size: 0.85rem;
+            color: var(--color-text-muted);
+            margin: 0;
+        }
+
+        .scatter-chip-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+
+        .scatter-chip {
+            display: inline-block;
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+            font-weight: 500;
+            padding: 0.22rem 0.6rem;
+            border-radius: var(--radius-sm);
+            background-color: var(--color-bg);
+            border: 1px solid var(--color-border);
+            color: var(--color-text-soft);
+            white-space: nowrap;
+        }
+
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
                 transition-duration: 0.01ms !important;
@@ -352,6 +406,40 @@ def format_price_display(price_val: object, is_free: int) -> tuple[str, str]:
     return f"${float(price_val):.2f}", "paid"
 
 
+def init_scatter_state() -> None:
+    """Ensure Tab 2 scatter plot and unified modal session state keys exist."""
+    if "scatter_x" not in st.session_state:
+        default_spec = SCATTER_PRESETS["playtime_vs_score"]
+        st.session_state["scatter_x"] = default_spec["x"]
+        st.session_state["scatter_y"] = default_spec["y"]
+        st.session_state["scatter_color"] = default_spec["color"]
+        st.session_state["scatter_size"] = default_spec["size"] or "__none__"
+        st.session_state["scatter_log_x"] = default_spec["log_x"]
+        st.session_state["scatter_log_y"] = default_spec["log_y"]
+    if "scatter_max_points" not in st.session_state:
+        st.session_state["scatter_max_points"] = 1500
+    if "scatter_show_all" not in st.session_state:
+        st.session_state["scatter_show_all"] = False
+    if "scatter_show_guides" not in st.session_state:
+        st.session_state["scatter_show_guides"] = True
+    if "explorer_last_selected_app_id" not in st.session_state:
+        st.session_state["explorer_last_selected_app_id"] = None
+    if "scatter_last_selected_app_id" not in st.session_state:
+        st.session_state["scatter_last_selected_app_id"] = None
+
+
+def apply_scatter_preset(preset_key: str) -> None:
+    """Callback for the 4 preset story buttons to sync scatter controls atomically."""
+    spec = SCATTER_PRESETS[preset_key]
+    st.session_state["scatter_x"] = spec["x"]
+    st.session_state["scatter_y"] = spec["y"]
+    st.session_state["scatter_color"] = spec["color"]
+    st.session_state["scatter_size"] = spec["size"] or "__none__"
+    st.session_state["scatter_log_x"] = spec["log_x"]
+    st.session_state["scatter_log_y"] = spec["log_y"]
+    st.session_state["scatter_show_guides"] = True
+
+
 def reset_all_filters() -> None:
     """Callback for the 'Reset Filters' button to restore default session state."""
     st.session_state["f_search"] = ""
@@ -363,7 +451,8 @@ def reset_all_filters() -> None:
     st.session_state["f_playtime"] = (0.0, 200.0)
     st.session_state["f_min_score"] = 70
     st.session_state["f_sort_by"] = "Best Rated (Wilson Score)"
-    st.session_state["last_modal_app_id"] = None
+    st.session_state["explorer_last_selected_app_id"] = None
+    st.session_state["scatter_last_selected_app_id"] = None
 
 
 def render_sidebar(meta: dict) -> tuple[GameFilterParams, str]:
@@ -677,14 +766,14 @@ def open_game_detail_modal(game_row: dict) -> None:
 
 def render_game_explorer_tab(
     games_df,
-) -> None:
+) -> dict | None:
     """
     Render Tab 1: 'Game Explorer' using Streamlit's virtualized st.dataframe so:
       - ALL matching games are smoothly scrollable (no 50-row cap)
       - Every column header is clickable to sort ascending/descending
       - Mini Steam cover thumbnails appear in the first column
-      - Nothing pops up on initial load; selecting any row immediately opens
-        the 'Game Details' modal (@st.dialog), and a 'View more' button appears
+      - Nothing pops up on initial load; selecting any row returns the game dict
+        for the unified modal gate in main(), and a 'View more' button appears
         above the table to re-open the selected game anytime.
     """
     if games_df.empty:
@@ -692,7 +781,7 @@ def render_game_explorer_tab(
             "No games matched your current filter combination. "
             "Try broadening your price, playtime, or genre filters in the sidebar."
         )
-        return
+        return None
 
     # Check if the user has selected a row in the table
     selected_idx: int | None = None
@@ -701,6 +790,8 @@ def render_game_explorer_tab(
         rows = table_state["selection"].get("rows", [])
         if rows and 0 <= rows[0] < len(games_df):
             selected_idx = rows[0]
+
+    modal_game: dict | None = None
 
     # Top bar: row count + contextual 'View more' button when a row is selected
     bar_left, bar_right = st.columns([3, 1.3], vertical_alignment="center")
@@ -723,12 +814,12 @@ def render_game_explorer_tab(
             )
 
         # Open the modal automatically when a NEW row is selected, or when 'View more details' is clicked.
-        # Storing last_modal_app_id prevents the modal from re-opening unexpectedly after the user closes it.
-        if reopen_clicked or st.session_state.get("last_modal_app_id") != selected_app_id:
-            st.session_state["last_modal_app_id"] = selected_app_id
-            open_game_detail_modal(selected_game)
+        # Tracking explorer_last_selected_app_id independently prevents cross-tab modal conflicts.
+        if reopen_clicked or st.session_state.get("explorer_last_selected_app_id") != selected_app_id:
+            st.session_state["explorer_last_selected_app_id"] = selected_app_id
+            modal_game = selected_game
     else:
-        st.session_state["last_modal_app_id"] = None
+        st.session_state["explorer_last_selected_app_id"] = None
         with bar_left:
             st.caption(
                 f"Showing all **{len(games_df):,}** matching games · "
@@ -827,9 +918,272 @@ def render_game_explorer_tab(
         },
     )
 
+    return modal_game
+
+
+def render_scatter_tab(
+    games_df,
+    sort_by: str,
+) -> dict | None:
+    """
+    Render Tab 2: 'Value vs. Reception Scatter' with:
+      - 4 one-click User Score preset story buttons
+      - Collapsible 'Customize Axes & Display' controls (X/Y, Color, Size, Log scale, WebGL density)
+      - Dynamic story summary strip & analytical reference guides
+      - Click-any-point Game Details modal synced cleanly with Tab 1
+    """
+    if games_df.empty:
+        st.warning(
+            "No games matched your current filter combination. "
+            "Try broadening your price, playtime, or genre filters in the sidebar."
+        )
+        return None
+
+    # Resolve currently active preset (None if visitor customized axes/encoding)
+    raw_size_val = st.session_state["scatter_size"]
+    effective_size_col = None if raw_size_val == "__none__" else raw_size_val
+    active_preset_key = detect_matching_preset(
+        x_col=st.session_state["scatter_x"],
+        y_col=st.session_state["scatter_y"],
+        color_col=st.session_state["scatter_color"],
+        size_col=effective_size_col,
+        log_x=bool(st.session_state["scatter_log_x"]),
+        log_y=bool(st.session_state["scatter_log_y"]),
+    )
+
+    # 1. Four Preset Story Buttons
+    preset_cols = st.columns(len(SCATTER_PRESETS), gap="small")
+    for col, (preset_key, spec) in zip(preset_cols, SCATTER_PRESETS.items()):
+        with col:
+            st.button(
+                spec["button_label"],
+                key=f"preset_btn_{preset_key}",
+                type="primary" if active_preset_key == preset_key else "secondary",
+                on_click=apply_scatter_preset,
+                args=(preset_key,),
+                width="stretch",
+            )
+
+    # 2. Collapsible Custom Axes & Display Expander (collapsed by default)
+    numeric_keys = list(SCATTER_NUMERIC_METRICS.keys())
+    color_keys = list(SCATTER_COLOR_OPTIONS.keys())
+    size_widget_keys = [
+        "__none__" if k is None else k for k in SCATTER_SIZE_OPTIONS.keys()
+    ]
+    size_label_map = {
+        ("__none__" if k is None else k): label
+        for k, label in SCATTER_SIZE_OPTIONS.items()
+    }
+
+    with st.expander("⚙️ Customize Axes & Display", expanded=False):
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.selectbox(
+                "X-Axis",
+                options=numeric_keys,
+                format_func=lambda k: SCATTER_NUMERIC_METRICS[k]["label"],
+                key="scatter_x",
+            )
+        with c2:
+            st.selectbox(
+                "Y-Axis",
+                options=numeric_keys,
+                format_func=lambda k: SCATTER_NUMERIC_METRICS[k]["label"],
+                key="scatter_y",
+            )
+        with c3:
+            st.selectbox(
+                "Color By",
+                options=color_keys,
+                format_func=lambda k: SCATTER_COLOR_OPTIONS[k],
+                key="scatter_color",
+            )
+        with c4:
+            st.selectbox(
+                "Bubble Size",
+                options=size_widget_keys,
+                format_func=lambda k: size_label_map[k],
+                key="scatter_size",
+            )
+
+        t1, t2, t3, t4 = st.columns(4)
+        with t1:
+            st.checkbox("Log X-Axis", key="scatter_log_x")
+        with t2:
+            st.checkbox("Log Y-Axis", key="scatter_log_y")
+        with t3:
+            st.checkbox("Show Reference Guides", key="scatter_show_guides")
+        with t4:
+            st.checkbox(
+                "Show All Matching (WebGL)",
+                key="scatter_show_all",
+                help="Render every matching game via WebGL instead of capping to the top N sorted games.",
+            )
+
+        st.slider(
+            "Max Games Plotted (ordered by sidebar Sort Results By)",
+            min_value=250,
+            max_value=5000,
+            step=250,
+            disabled=bool(st.session_state["scatter_show_all"]),
+            key="scatter_max_points",
+            help="Limits plotted markers for clarity while preserving your active sort order. Toggle 'Show All Matching (WebGL)' above to remove the cap.",
+        )
+
+    # Re-read state after expander widgets in case the visitor customized controls on this rerun
+    x_col = st.session_state["scatter_x"]
+    y_col = st.session_state["scatter_y"]
+    color_col = st.session_state["scatter_color"]
+    size_col = (
+        None
+        if st.session_state["scatter_size"] == "__none__"
+        else st.session_state["scatter_size"]
+    )
+    log_x = bool(st.session_state["scatter_log_x"])
+    log_y = bool(st.session_state["scatter_log_y"])
+    show_guides = bool(st.session_state["scatter_show_guides"])
+    show_all = bool(st.session_state["scatter_show_all"])
+    max_points = int(st.session_state["scatter_max_points"])
+
+    active_preset_key = detect_matching_preset(
+        x_col=x_col,
+        y_col=y_col,
+        color_col=color_col,
+        size_col=size_col,
+        log_x=log_x,
+        log_y=log_y,
+    )
+
+    # 3. Build Plotly Figure
+    result = build_scatter_figure(
+        games_df=games_df,
+        x_col=x_col,
+        y_col=y_col,
+        color_col=color_col,
+        size_col=size_col,
+        log_x=log_x,
+        log_y=log_y,
+        max_points=max_points,
+        show_all=show_all,
+        show_guides=show_guides,
+        preset_key=active_preset_key,
+    )
+
+    if result.fig is None:
+        reason_detail = f" ({result.exclusion_note})" if result.exclusion_note else ""
+        st.info(
+            f"No games in your current filter selection have valid values for "
+            f"**{SCATTER_NUMERIC_METRICS[x_col]['label']}** vs. "
+            f"**{SCATTER_NUMERIC_METRICS[y_col]['label']}**{reason_detail}. "
+            "Try adjusting your sidebar filters, switching presets, or disabling log scale."
+        )
+        st.session_state["scatter_last_selected_app_id"] = None
+        return None
+
+    # 4. Dynamic Story Header & Insight Strip
+    if active_preset_key in SCATTER_PRESETS:
+        story_title = SCATTER_PRESETS[active_preset_key]["title"]
+        story_sub = SCATTER_PRESETS[active_preset_key]["subtitle"]
+    else:
+        story_title = (
+            f"{SCATTER_NUMERIC_METRICS[x_col]['label']} vs. "
+            f"{SCATTER_NUMERIC_METRICS[y_col]['label']}"
+        )
+        story_sub = (
+            f"Custom view colored by {SCATTER_COLOR_OPTIONS[color_col]} · "
+            "Click any dot to open full Game Details."
+        )
+
+    chips_html = "".join(
+        f'<span class="scatter-chip">{html.escape(chip)}</span>'
+        for chip in result.summary_bullets
+    )
+    st.markdown(
+        f"""
+        <div class="scatter-story-card">
+            <div>
+                <div class="scatter-story-card__title">{html.escape(story_title)}</div>
+                <p class="scatter-story-card__sub">{html.escape(story_sub)}</p>
+            </div>
+            <div class="scatter-chip-row">{chips_html}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # 5. Check Scatter Click Selection & Render Contextual Status Bar (matching Tab 1)
+    selected_game: dict | None = None
+    selected_app_id: int | None = None
+    chart_state = st.session_state.get("scatter_chart")
+    if chart_state and "selection" in chart_state:
+        points = chart_state["selection"].get("points", [])
+        if points:
+            custom = points[0].get("customdata")
+            if isinstance(custom, (list, tuple)) and len(custom) > 0:
+                try:
+                    clicked_id = int(custom[0])
+                    matched = games_df.loc[games_df["app_id"] == clicked_id]
+                    if not matched.empty:
+                        selected_game = matched.iloc[0].to_dict()
+                        selected_app_id = clicked_id
+                except (TypeError, ValueError):
+                    selected_game = None
+
+    modal_game: dict | None = None
+    if result.plotted_count < result.eligible_count:
+        density_text = (
+            f"Plotting top **{result.plotted_count:,}** of **{result.eligible_count:,}** "
+            f"eligible games (sorted by *{sort_by}*)"
+        )
+    else:
+        density_text = f"Plotting all **{result.plotted_count:,}** eligible games"
+    if result.exclusion_note:
+        density_text += f" · {result.exclusion_note}"
+
+    bar_left, bar_right = st.columns([3, 1.3], vertical_alignment="center")
+    if selected_game is not None and selected_app_id is not None:
+        with bar_left:
+            st.caption(
+                f"{density_text} · Selected: **{selected_game['name']}**"
+            )
+        with bar_right:
+            reopen_clicked = st.button(
+                "🔍 View more details",
+                key="reopen_scatter_game_modal",
+                type="primary",
+                width="stretch",
+            )
+
+        if reopen_clicked or st.session_state.get("scatter_last_selected_app_id") != selected_app_id:
+            st.session_state["scatter_last_selected_app_id"] = selected_app_id
+            modal_game = selected_game
+    else:
+        st.session_state["scatter_last_selected_app_id"] = None
+        with bar_left:
+            st.caption(
+                f"{density_text} · Click any point for Game Details · Drag to zoom, double-click to reset."
+            )
+
+    # 6. Interactive WebGL Plotly Scatter Plot
+    st.plotly_chart(
+        result.fig,
+        key="scatter_chart",
+        on_select="rerun",
+        selection_mode="points",
+        width="stretch",
+        theme=None,
+        config={
+            "displaylogo": False,
+            "modeBarButtonsToRemove": ["lasso2d", "select2d", "autoScale2d"],
+        },
+    )
+
+    return modal_game
+
 
 def main() -> None:
     inject_design_system_css()
+    init_scatter_state()
     meta = load_metadata()
     filters, sort_by = render_sidebar(meta)
 
@@ -847,19 +1201,21 @@ def main() -> None:
     )
 
     with tab_explorer:
-        render_game_explorer_tab(games_df)
+        explorer_modal_game = render_game_explorer_tab(games_df)
 
     with tab_scatter:
-        st.info(
-            "Phase 4 (Next Step): Preset Story Buttons ('Playtime vs. Score', 'Price vs. Score', "
-            "'Critic vs. Player Score') + Custom Axes Scatter Plot."
-        )
+        scatter_modal_game = render_scatter_tab(games_df, sort_by)
 
     with tab_landscape:
         st.info(
             "Phase 5 (Upcoming): Horizontal Genre Ranking Bar Chart + Genre Bubble Matrix + "
             "Indie vs. AA vs. AAA Studio Comparison."
         )
+
+    # Single modal gate guarantees at most one @st.dialog opens per rerun across all tabs
+    modal_game = scatter_modal_game or explorer_modal_game
+    if modal_game is not None:
+        open_game_detail_modal(modal_game)
 
 
 if __name__ == "__main__":
