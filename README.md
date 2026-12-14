@@ -1,6 +1,6 @@
 # Steam Video Game Explorer — Interactive Portfolio Dashboard
 
-An interactive data analytics dashboard built with **Python**, **SQL (`sqlite3`)**, **Plotly**, and **Streamlit** to help players and analysts explore **19,254 curated Steam video games** by studio tier (`Indie`, `AA`, `AAA`), gameplay genre, player mode, playtime engagement, pricing value, and player vs. critic reception.
+An interactive data analytics dashboard built with **Python**, **SQL (`sqlite3`)**, **Plotly**, and **Streamlit** to help players and analysts explore **22,719 curated Steam video games** by studio tier (`Indie`, `AA`, `AAA`), gameplay genre, player mode, playtime engagement, pricing value, and player vs. critic reception.
 
 > **Status:** Active development — Phases 1–5 complete (Data Pipeline, SQL Query Engine, Interactive Game Explorer, Value vs. Reception Scatter Plot, & Genre & Studio Landscape). Phase 6 (Cloud Deployment & Portfolio Integration) is ready to launch next.
 
@@ -24,25 +24,29 @@ Key cleaning and feature-engineering decisions:
 - **Reproducible One-Command Refresh (`--refresh`):**
   - Automatically queries Hugging Face's `/parquet` metadata API, downloads all current Parquet shards (currently 2 shards: `0000.parquet` + `0001.parquet`), combines them into `data/raw_steam_games.parquet` (gitignored), normalizes column names/list fields, rebuilds `data/steam_games.db`, and stamps the refresh date into a `dataset_metadata` table displayed in the dashboard header.
 - **Anti-Shovelware & Portfolio-Safe Quality Gate:**
-  - Requires at least **50 user reviews** (`positive + negative >= 50`), at least **10 minutes** of recorded average playtime, a valid Steam cover art URL (`header_image`), and at least one valid gameplay genre.
+  - Requires at least **10 minutes** of recorded average playtime, a valid Steam cover art URL (`header_image`), and at least one valid gameplay genre (no hard minimum review-count gate, so notable late-2025/2026 releases remain discoverable).
   - Excludes Playtests, Demos, Soundtracks/OSTs, Dedicated Servers, SDKs, Benchmarks, desktop software utilities (*Wallpaper Engine*, *Soundpad*, *Lossless Scaling*, *3DMark*, *Source Filmmaker*, etc.), and explicit NSFW shovelware.
-  - Result: **19,254** community-vetted video games. *(Note: Upstream SteamSpy review/playtime coverage is sparse for newly released 2026 titles, so only titles with ≥50 recorded reviews and ≥10 min average playtime enter the curated catalog.)*
+  - Result: **22,719** community-vetted video games (**21,068** with SteamSpy positive/negative review splits + **1,651** labeled `Unrated` where SteamSpy omitted review splits, including titles like *Hollow Knight: Silksong*, *ARC Raiders*, and *PEAK*).
+- **Design Decision — Single-Source Pipeline & SQL `NULL` Integrity (No External API Backfill):**
+  - The upstream `FronkonGames/steam-games-dataset` derives `Positive`/`Negative` review splits from SteamSpy, which has sparse review-split coverage for many late-2025/2026 titles even when Steam `Recommendations` and playtime are populated.
+  - **Intentional decision:** Rather than introducing a brittle secondary API dependency (e.g., scraping `store.steampowered.com/appreviews`) that could throttle or break future refreshes, the pipeline stays **100% single-source and hands-off reproducible** via `python src/data_pipeline.py --refresh`.
+  - **Zero KPI distortion:** Missing `review_score_pct` and `wilson_score` values are stored as **SQL `NULL`** (never `0%`), and `total_reviews` falls back to Steam `Recommendations` when `positive + negative == 0`. Because SQLite `AVG()` automatically ignores `NULL`, aggregate KPIs (`Avg User Score`, `Avg Metacritic`, `Avg Price`, `Avg Value`) remain mathematically accurate (`77.88%` across all rows = `77.88%` across rated rows only), while defaulting the sidebar `Minimum User Score (%)` slider to `0%` ensures unrated new releases stay immediately searchable.
 - **Dedicated Studio Tier Classification (`Indie`, `AA`, `AAA`):**
   - Separated `'Indie'` out of the gameplay genre list into its own dedicated studio classifier (`studio_tier` and `is_indie`), keeping gameplay genres clean (`Action`, `Adventure`, `RPG`, `Strategy`, `Simulation`, `Casual`, `Sports`, `Racing`, `Massively Multiplayer`, `Education`).
-  - Breakdown: **14,683 Indie** · **3,267 AA (Mid-Tier)** · **1,304 AAA (Major Studio)**.
+  - Breakdown: **17,478 Indie** · **3,824 AA (Mid-Tier)** · **1,417 AAA (Major Studio)**.
 - **Fixing Delisted & Subscription `$0.00` Price Bugs:**
   - In raw Steam API scrapes, delisted/replaced paid editions (e.g., *Grand Theft Auto V Legacy*, *FIFA 21–23*, *Yakuza 0*, *Rocket League*) and temporary 100%-off promos or subscription-only entries default to `price = 0.0`.
   - The pipeline recovers real non-zero prices from `Initial price` or Steam's `packages` JSON where available, excludes subscription-only `"Free"` tags, and stores unpurchasable/delisted editions as SQL **`NULL`** (`is_free = 0`) so `AVG(price)` and `"Free-to-Play Only"` stay accurate.
 - **Derived Analytical Metrics:**
-  - `wilson_score`: Lower bound of the 95% Wilson score confidence interval (SteamDB-style ranking that balances review ratio with review volume).
+  - `wilson_score`: Lower bound of the 95% Wilson score confidence interval (SteamDB-style ranking that balances review ratio with review volume; `NULL` when unrated).
   - `metacritic_score`: Converted `0` values to SQL `NULL` so critic averages aren't artificially dragged down.
   - `avg_playtime_hours`, `median_playtime_hours`, `playtime_tier`, `hours_per_dollar`, and `estimated_owners_mid`.
 
 ### Phase 2: Relational SQLite Schema & Query Engine (`src/sql_queries.py`)
-Normalized 4-table SQLite database (`data/steam_games.db`, ~22.5 MB, indexed for sub-second filtering):
-- **`games`** (`19,254` rows) — primary game metrics, studio tier, pricing, ratings, playtime, and cover art URL.
-- **`game_genres`** (`39,008` rows) — normalized `(app_id, genre)` bridge table queried via `EXISTS` / `INNER JOIN`.
-- **`game_modes`** (`71,511` rows) — normalized `(app_id, mode)` bridge table (`Single-player`, `Online Co-op`, `PvP`, `Full controller support`, `Steam Workshop`, etc.).
+Normalized 4-table SQLite database (`data/steam_games.db`, ~26.4 MB, indexed for sub-second filtering):
+- **`games`** (`22,719` rows) — primary game metrics, studio tier, pricing, ratings, playtime, and cover art URL.
+- **`game_genres`** (`46,186` rows) — normalized `(app_id, genre)` bridge table queried via `EXISTS` / `INNER JOIN`.
+- **`game_modes`** (`82,627` rows) — normalized `(app_id, mode)` bridge table (`Single-player`, `Online Co-op`, `PvP`, `Full controller support`, `Steam Workshop`, etc.).
 - **`dataset_metadata`** (`4` rows) — records `refreshed_at`, `source_dataset`, `raw_row_count`, and `clean_game_count` for the dashboard's top freshness badge.
 
 Implemented read-only parameterized SQL functions:
@@ -92,7 +96,7 @@ video_game_dashboard/
 ├── .streamlit/
 │   └── config.toml          # Light theme tokens matching Personal-Website (#16624f teal)
 ├── data/
-│   └── steam_games.db       # Cleaned, indexed SQLite database (19,254 games)
+│   └── steam_games.db       # Cleaned, indexed SQLite database (22,719 games)
 ├── src/
 │   ├── charts.py            # Phase 4+: Reusable Plotly charting engine, presets & design tokens
 │   ├── data_pipeline.py     # Phase 1: Python ETL, anti-shovelware gate, studio tiers & price cleaning
