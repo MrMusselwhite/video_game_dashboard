@@ -97,29 +97,37 @@ AA_PUBLISHER_PATTERN = re.compile(
 )
 
 # Anti-shovelware threshold constants
-MIN_TOTAL_REVIEWS = 50
+# Keep only the playtime gate so newer releases missing SteamSpy pos/neg review splits
+# (e.g. Silksong, ARC Raiders, Battlefield 6) are retained as Unrated until enriched.
 MIN_AVG_PLAYTIME_MINUTES = 10
 
 
 def compute_wilson_score(positive: pd.Series, total: pd.Series, z: float = 1.96) -> pd.Series:
     """
     Calculate the lower bound of Wilson score confidence interval for a Bernoulli parameter.
-    Used by SteamDB to rank games fairly by balancing positive ratio with review volume.
+    Returns NaN (stored as SQL NULL) when total == 0 so unrated games never distort averages.
     """
     n = total.astype(float)
-    p_hat = np.where(n > 0, positive.astype(float) / n, 0.0)
-    z2 = z * z
-    numerator = (
-        p_hat
-        + (z2 / (2.0 * n))
-        - z * np.sqrt((p_hat * (1.0 - p_hat) + z2 / (4.0 * n)) / n)
-    )
-    denominator = 1.0 + (z2 / n)
-    return np.round((numerator / denominator) * 100.0, 2)
+    valid = n > 0
+    result = np.full(len(n), np.nan, dtype=float)
+    if valid.any():
+        n_v = n[valid].to_numpy()
+        p_hat = positive[valid].astype(float).to_numpy() / n_v
+        z2 = z * z
+        numerator = (
+            p_hat
+            + (z2 / (2.0 * n_v))
+            - z * np.sqrt((p_hat * (1.0 - p_hat) + z2 / (4.0 * n_v)) / n_v)
+        )
+        denominator = 1.0 + (z2 / n_v)
+        result[valid.to_numpy()] = np.round((numerator / denominator) * 100.0, 2)
+    return pd.Series(result, index=positive.index)
 
 
-def classify_steam_rating_tier(total_reviews: int, review_score_pct: float) -> str:
-    """Assign official Steam store review tier labels."""
+def classify_steam_rating_tier(total_reviews: int, review_score_pct: float | None) -> str:
+    """Assign official Steam store review tier labels (or 'Unrated' if no pos/neg split)."""
+    if total_reviews <= 0 or review_score_pct is None or pd.isna(review_score_pct):
+        return "Unrated"
     if total_reviews >= 500 and review_score_pct >= 95.0:
         return "Overwhelmingly Positive"
     if total_reviews >= 50 and review_score_pct >= 80.0:
@@ -305,6 +313,7 @@ CSV_COLUMN_RENAMES: dict[str, str] = {
     "Metacritic score": "metacritic_score",
     "Positive": "positive",
     "Negative": "negative",
+    "Recommendations": "recommendations",
     "Notes": "notes",
     "Average playtime forever": "average_playtime_forever",
     "Median playtime forever": "median_playtime_forever",
@@ -374,8 +383,17 @@ def run_pipeline(
     df = normalize_raw_dataframe(pd.read_parquet(parquet_path))
     raw_count = len(df)
 
-    # 1. Calculate total reviews and basic validity flags
-    df["total_reviews"] = df["positive"].fillna(0).astype(int) + df["negative"].fillna(0).astype(int)
+    # 1. Calculate review counts and basic validity flags
+    df["positive"] = df["positive"].fillna(0).astype(int)
+    df["negative"] = df["negative"].fillna(0).astype(int)
+    df["pos_neg_reviews"] = df["positive"] + df["negative"]
+    rec_series = (
+        df["recommendations"].fillna(0).astype(int)
+        if "recommendations" in df.columns
+        else pd.Series(0, index=df.index)
+    )
+    # Fall back to Steam store Recommendations when SteamSpy pos/neg split is missing (0)
+    df["total_reviews"] = np.where(df["pos_neg_reviews"] > 0, df["pos_neg_reviews"], rec_series)
     df["name"] = df["name"].fillna("").astype(str).str.strip()
     df["header_image"] = df["header_image"].fillna("").astype(str).str.strip()
 
@@ -424,7 +442,7 @@ def run_pipeline(
     df["clean_genres"] = df["genres"].apply(extract_gameplay_genres)
     has_valid_genre = df["clean_genres"].apply(lambda g: len(g) > 0)
 
-    # Apply quality gate filters
+    # Apply quality gate filters (10-minute average playtime gate; no minimum review gate)
     filtered = df[
         (df["name"] != "")
         & df["header_image"].str.startswith("http")
@@ -432,7 +450,6 @@ def run_pipeline(
         & (~has_utility_genre_mask)
         & (~explicit_nsfw_mask)
         & has_valid_genre
-        & (df["total_reviews"] >= MIN_TOTAL_REVIEWS)
         & (df["average_playtime_forever"] >= MIN_AVG_PLAYTIME_MINUTES)
     ].copy()
 
@@ -460,13 +477,16 @@ def run_pipeline(
     filtered["price"] = [rp[0] for rp in resolved_prices]
     filtered["is_free"] = [rp[1] for rp in resolved_prices]
 
-    filtered["review_score_pct"] = (
-        (filtered["positive"] / filtered["total_reviews"]) * 100.0
-    ).round(1)
-    filtered["wilson_score"] = compute_wilson_score(filtered["positive"], filtered["total_reviews"])
+    pos_neg = filtered["pos_neg_reviews"]
+    filtered["review_score_pct"] = np.where(
+        pos_neg > 0,
+        np.round((filtered["positive"] / np.where(pos_neg > 0, pos_neg, 1)) * 100.0, 1),
+        np.nan,
+    )
+    filtered["wilson_score"] = compute_wilson_score(filtered["positive"], pos_neg)
     filtered["steam_rating_tier"] = [
-        classify_steam_rating_tier(tot, pct)
-        for tot, pct in zip(filtered["total_reviews"], filtered["review_score_pct"])
+        classify_steam_rating_tier(int(pn), pct)
+        for pn, pct in zip(pos_neg, filtered["review_score_pct"])
     ]
 
     # Convert 0 Metacritic score to NULL (None) so SQL AVG() is accurate
@@ -637,8 +657,8 @@ def run_pipeline(
                 positive INTEGER NOT NULL,
                 negative INTEGER NOT NULL,
                 total_reviews INTEGER NOT NULL,
-                review_score_pct REAL NOT NULL,
-                wilson_score REAL NOT NULL,
+                review_score_pct REAL,
+                wilson_score REAL,
                 steam_rating_tier TEXT NOT NULL,
                 metacritic_score INTEGER,
                 avg_playtime_hours REAL NOT NULL,

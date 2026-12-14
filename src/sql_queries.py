@@ -19,15 +19,15 @@ SQLITE_DB_PATH = PROJECT_ROOT / "data" / "steam_games.db"
 DEFAULT_DATASET_REFRESHED_AT = "2026-11-20"
 
 SORT_COLUMNS: dict[str, str] = {
-    "Best Rated (Wilson Score)": "g.wilson_score DESC, g.total_reviews DESC",
-    "Most Popular (Total Reviews)": "g.total_reviews DESC, g.wilson_score DESC",
+    "Best Rated (Wilson Score)": "COALESCE(g.wilson_score, -1) DESC, g.total_reviews DESC",
+    "Most Popular (Total Reviews)": "g.total_reviews DESC, COALESCE(g.wilson_score, -1) DESC",
     "Peak Active Players (CCU)": "g.peak_ccu DESC, g.total_reviews DESC",
-    "Highest User Score (%)": "g.review_score_pct DESC, g.total_reviews DESC",
-    "Highest Metacritic Score": "COALESCE(g.metacritic_score, -1) DESC, g.wilson_score DESC",
-    "Longest Playtime (Hours)": "g.avg_playtime_hours DESC, g.wilson_score DESC",
-    "Best Value (Hours per $)": "COALESCE(g.hours_per_dollar, -1) DESC, g.wilson_score DESC",
-    "Newest Releases": "g.release_year DESC, g.release_date DESC, g.wilson_score DESC",
-    "Price: Low to High": "CASE WHEN g.price IS NULL THEN 1 ELSE 0 END ASC, g.price ASC, g.wilson_score DESC",
+    "Highest User Score (%)": "COALESCE(g.review_score_pct, -1) DESC, g.total_reviews DESC",
+    "Highest Metacritic Score": "COALESCE(g.metacritic_score, -1) DESC, COALESCE(g.wilson_score, -1) DESC",
+    "Longest Playtime (Hours)": "g.avg_playtime_hours DESC, COALESCE(g.wilson_score, -1) DESC",
+    "Best Value (Hours per $)": "COALESCE(g.hours_per_dollar, -1) DESC, COALESCE(g.wilson_score, -1) DESC",
+    "Newest Releases": "g.release_year DESC, g.release_date DESC, g.total_reviews DESC",
+    "Price: Low to High": "CASE WHEN g.price IS NULL THEN 1 ELSE 0 END ASC, g.price ASC, COALESCE(g.wilson_score, -1) DESC",
 }
 
 

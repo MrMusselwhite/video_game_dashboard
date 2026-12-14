@@ -633,7 +633,7 @@ def reset_all_filters() -> None:
     st.session_state["f_free_only"] = False
     st.session_state["f_max_price"] = 70.0
     st.session_state["f_playtime"] = (0.0, 200.0)
-    st.session_state["f_min_score"] = 70
+    st.session_state["f_min_score"] = 0
     st.session_state["f_sort_by"] = "Best Rated (Wilson Score)"
     st.session_state["explorer_last_selected_app_id"] = None
     st.session_state["scatter_last_selected_app_id"] = None
@@ -646,8 +646,8 @@ def render_sidebar(meta: dict) -> tuple[GameFilterParams, str]:
     """
     st.sidebar.markdown("### 🎯 Filter Games")
     st.sidebar.caption(
-        f"Filtering **{meta['total_games']:,}** community-vetted Steam games "
-        "(minimum 50 user reviews; shovelware & utilities excluded)."
+        f"Filtering **{meta['total_games']:,}** Steam games "
+        "(minimum 10 min avg playtime; shovelware & utilities excluded)."
     )
 
     st.sidebar.button(
@@ -740,10 +740,10 @@ def render_sidebar(meta: dict) -> tuple[GameFilterParams, str]:
         "6b. Minimum User Score (%)",
         min_value=0,
         max_value=95,
-        value=int(st.session_state.get("f_min_score", 70)),
+        value=int(st.session_state.get("f_min_score", 0)),
         step=5,
         key="f_min_score",
-        help="70%+ = Mostly Positive, 80%+ = Very Positive, 95%+ = Overwhelmingly Positive.",
+        help="70%+ = Mostly Positive, 80%+ = Very Positive, 95%+ = Overwhelmingly Positive. Note: Due to a limitation of the source dataset, some games are missing certain data (such as user review scores). Leaving this at 0% includes those games; raising it above 0% excludes games without a recorded user score.",
     )
 
     sort_by = st.sidebar.selectbox(
@@ -901,7 +901,13 @@ def open_game_detail_modal(game_row: dict) -> None:
     else:
         price_display = price_text
 
-    score_pct = float(game_row["review_score_pct"])
+    raw_score = game_row["review_score_pct"]
+    score_is_valid = raw_score is not None and not (isinstance(raw_score, float) and math.isnan(raw_score))
+    rating_badge = (
+        f"{rating_tier} ({float(raw_score):.1f}%)"
+        if score_is_valid
+        else rating_tier
+    )
     total_rev = int(game_row["total_reviews"])
     playtime_hrs = float(game_row["avg_playtime_hours"])
     peak_ccu = int(game_row["peak_ccu"])
@@ -929,7 +935,7 @@ def open_game_detail_modal(game_row: dict) -> None:
         </div>
         <div class="badge-row">
             <span class="pill pill--accent">Studio: {studio_tier}</span>
-            <span class="pill">{rating_tier} ({score_pct:.1f}%)</span>
+            <span class="pill">{rating_badge}</span>
             <span class="pill">{genres_str}</span>
             <span class="pill">{modes_str}</span>
         </div>
@@ -1083,7 +1089,7 @@ def render_game_explorer_tab(
             ),
             "review_score_pct": st.column_config.ProgressColumn(
                 "User Score",
-                help="Percentage of positive Steam user reviews",
+                help="Percentage of positive Steam user reviews (— if missing in the source dataset)",
                 format="%.1f%%",
                 min_value=0,
                 max_value=100,
