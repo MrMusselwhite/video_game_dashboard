@@ -15,6 +15,8 @@ import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SQLITE_DB_PATH = PROJECT_ROOT / "data" / "steam_games.db"
+# Build date of the committed steam_games.db snapshot (used if dataset_metadata table is absent)
+DEFAULT_DATASET_REFRESHED_AT = "2026-11-20"
 
 SORT_COLUMNS: dict[str, str] = {
     "Best Rated (Wilson Score)": "g.wilson_score DESC, g.total_reviews DESC",
@@ -195,12 +197,25 @@ def get_filter_metadata(db_path: Path = SQLITE_DB_PATH) -> dict[str, Any]:
             SELECT
                 MIN(release_year) AS min_year,
                 MAX(release_year) AS max_year,
+                MAX(CASE WHEN release_date != 'Unknown' THEN release_date END) AS latest_release_date,
                 MAX(price) AS max_price,
                 COUNT(*) AS total_games
             FROM games
             """,
             conn,
         )
+
+        # Read dataset refresh timestamp from dataset_metadata table if present
+        refreshed_at = DEFAULT_DATASET_REFRESHED_AT
+        has_meta_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dataset_metadata'"
+        ).fetchone()
+        if has_meta_table:
+            meta_row = conn.execute(
+                "SELECT value FROM dataset_metadata WHERE key = 'refreshed_at'"
+            ).fetchone()
+            if meta_row and meta_row[0]:
+                refreshed_at = str(meta_row[0])
 
     return {
         "genres": genres_df["genre"].tolist(),
@@ -211,6 +226,8 @@ def get_filter_metadata(db_path: Path = SQLITE_DB_PATH) -> dict[str, Any]:
         "playtime_tiers": ["Quick (<5h)", "Medium (5-20h)", "Long (20-50h)", "Endless (50h+)"],
         "min_year": int(bounds_df["min_year"].iloc[0]),
         "max_year": int(bounds_df["max_year"].iloc[0]),
+        "latest_release_date": str(bounds_df["latest_release_date"].iloc[0] or ""),
+        "dataset_refreshed_at": refreshed_at,
         "total_games": int(bounds_df["total_games"].iloc[0]),
     }
 

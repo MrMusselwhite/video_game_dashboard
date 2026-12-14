@@ -6,6 +6,7 @@ Visual identity aligned with Alexander's Personal Website (white + warm surface 
 
 from __future__ import annotations
 
+from datetime import datetime
 import html
 import math
 import streamlit as st
@@ -110,6 +111,34 @@ def inject_design_system_css() -> None:
             color: var(--color-text-muted);
             margin: 0;
             max-width: 46rem;
+        }
+
+        .data-freshness-box {
+            display: inline-flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.45rem;
+            margin-top: 0.7rem;
+            padding: 0.34rem 0.72rem;
+            background-color: var(--color-surface);
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-sm);
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+            color: var(--color-text-soft);
+        }
+
+        .data-freshness-box__dot {
+            width: 0.48rem;
+            height: 0.48rem;
+            border-radius: 999px;
+            background-color: var(--color-accent);
+            display: inline-block;
+            flex-shrink: 0;
+        }
+
+        .data-freshness-box__sep {
+            color: var(--color-text-muted);
         }
 
         .portfolio-header__links {
@@ -743,32 +772,54 @@ def render_sidebar(meta: dict) -> tuple[GameFilterParams, str]:
     return filters, sort_by
 
 
-def render_header_and_kpis(kpi: dict, total_catalog: int, executed_sql: str) -> None:
-    """Render the portfolio header, 5 KPI summary cards, and the Live SQL Query drawer."""
+def _format_iso_date(iso_str: str, out_fmt: str = "%d %b %Y") -> str:
+    """Format an ISO YYYY-MM-DD date string cleanly for display."""
+    if not iso_str:
+        return "Unknown"
+    try:
+        return datetime.strptime(iso_str[:10], "%Y-%m-%d").strftime(out_fmt).lstrip("0")
+    except ValueError:
+        return iso_str
+
+
+def render_header_and_kpis(kpi: dict, meta: dict, executed_sql: str) -> None:
+    """Render the portfolio header, dataset freshness box, 5 KPI summary cards, and Live SQL drawer."""
+    total_catalog = int(meta["total_games"])
+    refreshed_label = html.escape(_format_iso_date(meta.get("dataset_refreshed_at", ""), "%d %b %Y"))
+    latest_release_raw = meta.get("latest_release_date", "")
+    latest_release_label = html.escape(_format_iso_date(latest_release_raw, "%b %Y")) if latest_release_raw else ""
+    coverage_fragment = (
+        f'<span class="data-freshness-box__sep">·</span>'
+        f"<span>Releases through <strong>{latest_release_label}</strong></span>"
+        if latest_release_label
+        else ""
+    )
+
     st.markdown(
-        """
-        <header class="portfolio-header">
-            <div>
-                <h1 class="portfolio-header__title">Steam Video Game Explorer</h1>
-                <p class="portfolio-header__subtitle">
-                    Interactive SQL &amp; Python analytics dashboard exploring player reception,
-                    playtime engagement, pricing value, and Indie vs. AA/AAA studio trends.
-                </p>
-            </div>
-            <div class="portfolio-header__links">
-                <a class="portfolio-btn portfolio-btn--primary"
-                   href="https://github.com/MrMusselwhite/video_game_dashboard"
-                   target="_blank" rel="noopener noreferrer">
-                   GitHub Repository ↗
-                </a>
-                <a class="portfolio-btn portfolio-btn--secondary"
-                   href="https://github.com/MrMusselwhite"
-                   target="_blank" rel="noopener noreferrer">
-                   Portfolio Profile ↗
-                </a>
-            </div>
-        </header>
-        """,
+        f'<header class="portfolio-header">'
+        f"<div>"
+        f'<h1 class="portfolio-header__title">Steam Video Game Explorer</h1>'
+        f'<p class="portfolio-header__subtitle">'
+        f"Interactive SQL &amp; Python analytics dashboard exploring player reception, "
+        f"playtime engagement, pricing value, and Indie vs. AA/AAA studio trends."
+        f"</p>"
+        f'<div class="data-freshness-box" title="Static SQLite snapshot built from FronkonGames/steam-games-dataset">'
+        f'<span class="data-freshness-box__dot"></span>'
+        f"<span>Dataset last refreshed: <strong>{refreshed_label}</strong></span>"
+        f"{coverage_fragment}"
+        f'<span class="data-freshness-box__sep">·</span>'
+        f"<span><strong>{total_catalog:,}</strong> curated games</span>"
+        f"</div>"
+        f"</div>"
+        f'<div class="portfolio-header__links">'
+        f'<a class="portfolio-btn portfolio-btn--primary" '
+        f'href="https://github.com/MrMusselwhite/video_game_dashboard" '
+        f'target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>'
+        f'<a class="portfolio-btn portfolio-btn--secondary" '
+        f'href="https://github.com/MrMusselwhite" '
+        f'target="_blank" rel="noopener noreferrer">Portfolio Profile ↗</a>'
+        f"</div>"
+        f"</header>",
         unsafe_allow_html=True,
     )
 
@@ -1528,7 +1579,7 @@ def main() -> None:
     genre_df, genre_sql = cached_genre_landscape(filter_key)
     studio_df, studio_sql = cached_studio_tier_comparison(filter_key)
 
-    render_header_and_kpis(kpi, meta["total_games"], executed_sql)
+    render_header_and_kpis(kpi, meta, executed_sql)
 
     tab_explorer, tab_scatter, tab_landscape = st.tabs(
         [

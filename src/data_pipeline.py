@@ -5,6 +5,7 @@ Transforms raw Steam parquet metadata into a normalized SQLite database (data/st
 
 from __future__ import annotations
 
+from datetime import date
 import json
 import re
 import sqlite3
@@ -593,12 +594,26 @@ def run_pipeline(
                 PRIMARY KEY (app_id, mode),
                 FOREIGN KEY (app_id) REFERENCES games(app_id)
             );
+
+            CREATE TABLE dataset_metadata (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
 
         games_df.to_sql("games", conn, if_exists="append", index=False)
         game_genres_df.to_sql("game_genres", conn, if_exists="append", index=False)
         game_modes_df.to_sql("game_modes", conn, if_exists="append", index=False)
+        conn.executemany(
+            "INSERT INTO dataset_metadata (key, value) VALUES (?, ?)",
+            [
+                ("refreshed_at", date.today().isoformat()),
+                ("source_dataset", "FronkonGames/steam-games-dataset"),
+                ("raw_row_count", str(raw_count)),
+                ("clean_game_count", str(len(games_df))),
+            ],
+        )
 
         conn.executescript(
             """
