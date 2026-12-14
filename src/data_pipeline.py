@@ -5,10 +5,14 @@ Transforms raw Steam parquet metadata into a normalized SQLite database (data/st
 
 from __future__ import annotations
 
+import argparse
 from datetime import date
 import json
 import re
+import shutil
 import sqlite3
+import tempfile
+import urllib.request
 from pathlib import Path
 from typing import Iterable
 
@@ -18,6 +22,8 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_PARQUET_PATH = PROJECT_ROOT / "data" / "raw_steam_games.parquet"
 SQLITE_DB_PATH = PROJECT_ROOT / "data" / "steam_games.db"
+HF_DATASET_ID = "FronkonGames/steam-games-dataset"
+HF_PARQUET_API_URL = f"https://datasets-server.huggingface.co/parquet?dataset={HF_DATASET_ID}"
 
 # Non-game software genres on Steam to exclude from core video game genres
 NON_GAME_GENRES = {
@@ -221,6 +227,7 @@ def resolve_price_and_free_flag(
     raw_price: float,
     raw_genres: Iterable[str] | None,
     raw_packages: str | None,
+    raw_initial_price: float | None = None,
 ) -> tuple[float | None, int]:
     """
     Distinguish genuinely Free-to-Play games from delisted/replaced paid games whose
@@ -228,6 +235,7 @@ def resolve_price_and_free_flag(
 
     Returns (cleaned_price_or_None, is_free_flag):
       - Paid games (> $0): (price, 0)
+      - Temporary 100%-off paid promos (initial_price > $0): (initial_price, 0)
       - Tagged 'Free To Play': (0.0, 1)
       - $0.00 without 'Free To Play' tag:
           1) Recover lowest paid price from packages JSON if available.
@@ -238,6 +246,10 @@ def resolve_price_and_free_flag(
     price_val = float(raw_price) if pd.notna(raw_price) else 0.0
     if price_val > 0.0:
         return round(price_val, 2), 0
+
+    init_price_val = float(raw_initial_price) if pd.notna(raw_initial_price) else 0.0
+    if init_price_val > 0.0:
+        return round(init_price_val, 2), 0
 
     has_f2p_genre = (
         any(str(g).strip() == "Free To Play" for g in raw_genres)
@@ -277,6 +289,72 @@ def resolve_price_and_free_flag(
     return None, 0
 
 
+CSV_COLUMN_RENAMES: dict[str, str] = {
+    "AppID": "appID",
+    "Name": "name",
+    "Release date": "release_date",
+    "Estimated owners": "estimated_owners",
+    "Peak CCU": "peak_ccu",
+    "Price": "price",
+    "Initial price": "initial_price",
+    "About the game": "short_description",
+    "Header image": "header_image",
+    "Windows": "windows",
+    "Mac": "mac",
+    "Linux": "linux",
+    "Metacritic score": "metacritic_score",
+    "Positive": "positive",
+    "Negative": "negative",
+    "Notes": "notes",
+    "Average playtime forever": "average_playtime_forever",
+    "Median playtime forever": "median_playtime_forever",
+    "Developers": "developers",
+    "Publishers": "publishers",
+    "Categories": "categories",
+    "Genres": "genres",
+}
+
+
+def _to_str_list(val: object) -> list[str]:
+    """Normalize either a comma-separated string or an array/list into a clean list[str]."""
+    if val is None:
+        return []
+    if isinstance(val, str):
+        return [item.strip() for item in val.split(",") if item.strip()]
+    if isinstance(val, float) and pd.isna(val):
+        return []
+    if hasattr(val, "__iter__"):
+        return [str(item).strip() for item in val if str(item).strip()]
+    return []
+
+
+def normalize_raw_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Normalize both legacy snake_case/array parquets and Hugging Face's current
+    Title-Case CSV-derived parquet schema (`refs/convert/parquet`) into a single
+    consistent schema for downstream cleaning.
+    """
+    rename_map = {
+        src: dst
+        for src, dst in CSV_COLUMN_RENAMES.items()
+        if src in df.columns and dst not in df.columns
+    }
+    if rename_map:
+        df = df.rename(columns=rename_map)
+
+    for optional_col in ("packages", "initial_price", "notes", "short_description"):
+        if optional_col not in df.columns:
+            df[optional_col] = None
+
+    for list_col in ("genres", "categories", "developers", "publishers"):
+        if list_col in df.columns:
+            df[list_col] = df[list_col].apply(_to_str_list)
+        else:
+            df[list_col] = [[] for _ in range(len(df))]
+
+    return df
+
+
 def join_array_field(val: Iterable[str] | None, max_items: int = 3) -> str:
     """Convert numpy array / list of strings into a comma-separated string."""
     if val is None or not hasattr(val, "__iter__"):
@@ -293,7 +371,7 @@ def run_pipeline(
 ) -> dict[str, int]:
     """Execute the full ETL pipeline and build the SQLite database."""
     print(f"Loading raw dataset from {parquet_path}...")
-    df = pd.read_parquet(parquet_path)
+    df = normalize_raw_dataframe(pd.read_parquet(parquet_path))
     raw_count = len(df)
 
     # 1. Calculate total reviews and basic validity flags
@@ -371,8 +449,13 @@ def run_pipeline(
     filtered = filtered[(filtered["release_year"] >= 1995) & (filtered["release_year"] <= 2026)].copy()
 
     resolved_prices = [
-        resolve_price_and_free_flag(p, g, pkg)
-        for p, g, pkg in zip(filtered["price"], filtered["genres"], filtered["packages"])
+        resolve_price_and_free_flag(p, g, pkg, ip)
+        for p, g, pkg, ip in zip(
+            filtered["price"],
+            filtered["genres"],
+            filtered["packages"],
+            filtered["initial_price"],
+        )
     ]
     filtered["price"] = [rp[0] for rp in resolved_prices]
     filtered["is_free"] = [rp[1] for rp in resolved_prices]
@@ -516,9 +599,9 @@ def run_pipeline(
             "short_description_clean": "short_description",
         }
     )
-    games_df["windows"] = games_df["windows"].astype(int)
-    games_df["mac"] = games_df["mac"].astype(int)
-    games_df["linux"] = games_df["linux"].astype(int)
+    games_df["windows"] = games_df["windows"].fillna(False).astype(int)
+    games_df["mac"] = games_df["mac"].fillna(False).astype(int)
+    games_df["linux"] = games_df["linux"].fillna(False).astype(int)
 
     # Bridge table 1: game_genres (app_id, genre)
     genre_rows = []
@@ -649,5 +732,66 @@ def run_pipeline(
     }
 
 
+def download_latest_raw_parquet(output_path: Path = RAW_PARQUET_PATH) -> Path:
+    """
+    Query Hugging Face's auto-converted Parquet endpoint for `FronkonGames/steam-games-dataset`,
+    download all current train shards into a temporary directory, combine them into a single
+    local Parquet snapshot (`output_path`), and clean up the temporary shard files.
+    """
+    print(f"Checking latest Parquet shards for {HF_DATASET_ID}...")
+    req = urllib.request.Request(
+        HF_PARQUET_API_URL,
+        headers={"User-Agent": "video-game-dashboard-pipeline/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+
+    parquet_files = payload.get("parquet_files", [])
+    train_shards = [f for f in parquet_files if f.get("split") == "train"] or parquet_files
+    train_shards.sort(key=lambda item: str(item.get("filename", "")))
+    if not train_shards:
+        raise RuntimeError(f"No Parquet shards returned by {HF_PARQUET_API_URL}")
+
+    print(f"Found {len(train_shards)} shard(s) on Hugging Face.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="steam_shards_") as tmp_dir:
+        shard_dfs: list[pd.DataFrame] = []
+        for idx, shard in enumerate(train_shards, start=1):
+            url = str(shard["url"])
+            filename = str(shard.get("filename") or f"shard_{idx:04d}.parquet")
+            size_mb = float(shard.get("size") or 0) / (1024 * 1024)
+            local_shard = Path(tmp_dir) / filename
+            print(f"  [{idx}/{len(train_shards)}] Downloading {filename} ({size_mb:.1f} MB)...")
+            shard_req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "video-game-dashboard-pipeline/1.0"},
+            )
+            with urllib.request.urlopen(shard_req, timeout=300) as src, open(local_shard, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            shard_dfs.append(pd.read_parquet(local_shard))
+
+        combined = pd.concat(shard_dfs, ignore_index=True)
+        combined.to_parquet(output_path, index=False)
+        print(f"Combined {len(combined):,} raw rows into {output_path}")
+
+    return output_path
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Clean Steam games metadata and build the normalized SQLite database."
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Download the latest Parquet shards from Hugging Face before rebuilding data/steam_games.db.",
+    )
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_args()
+    if args.refresh:
+        download_latest_raw_parquet()
     run_pipeline()
