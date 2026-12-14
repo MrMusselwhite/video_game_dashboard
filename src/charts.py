@@ -49,6 +49,7 @@ RATING_TIER_COLORS: dict[str, str] = {
     "Mixed": "#b45309",
     "Mostly Negative": "#be123c",
     "Overwhelmingly Negative": "#881337",
+    "Unrated": "#94a3b8",
 }
 
 RATING_TIER_ORDER: list[str] = [
@@ -58,6 +59,7 @@ RATING_TIER_ORDER: list[str] = [
     "Mixed",
     "Mostly Negative",
     "Overwhelmingly Negative",
+    "Unrated",
 ]
 
 PLAYTIME_TIER_COLORS: dict[str, str] = {
@@ -534,6 +536,9 @@ def build_scatter_figure(
 
     # 3. Prepare hover-formatted columns & bubble sizes
     plot_df["_price_label"] = _format_price_series(plot_df)
+    plot_df["_score_label"] = plot_df["review_score_pct"].apply(
+        lambda v: f"{float(v):.1f}%" if pd.notna(v) else "Unrated"
+    )
     plot_df["_meta_label"] = plot_df["metacritic_score"].apply(
         lambda v: f"{int(v)} / 100" if pd.notna(v) else "—"
     )
@@ -581,7 +586,7 @@ def build_scatter_figure(
         "release_year",        # 2
         "studio_tier",         # 3
         "primary_genre",       # 4
-        "review_score_pct",    # 5
+        "_score_label",        # 5
         "total_reviews",       # 6
         "avg_playtime_hours",  # 7
         "_price_label",        # 8
@@ -613,7 +618,7 @@ def build_scatter_figure(
     hover_template = (
         "<b>%{customdata[1]}</b> (%{customdata[2]})<br>"
         "<span style='color:#5e6165'>%{customdata[3]} · %{customdata[4]}</span><br>"
-        "User Score: <b>%{customdata[5]:.1f}%</b> (%{customdata[6]:,} reviews)<br>"
+        "User Score: <b>%{customdata[5]}</b> (%{customdata[6]:,} reviews)<br>"
         "Metacritic: <b>%{customdata[9]}</b><br>"
         "Avg Playtime: <b>%{customdata[7]:.1f}h</b> · Price: <b>%{customdata[8]}</b><br>"
         "Value: <b>%{customdata[10]}</b><br>"
