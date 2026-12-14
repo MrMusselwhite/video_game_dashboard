@@ -826,3 +826,455 @@ def build_scatter_figure(
         summary_bullets=summary_bullets,
         exclusion_note=exclusion_note,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Tab 3 — Genre & Studio Landscape Chart Builders
+# ---------------------------------------------------------------------------
+
+GENRE_RANKING_METRICS: dict[str, dict[str, str]] = {
+    "avg_playtime_hours": {
+        "label": "Avg Playtime (Hours)",
+        "short_label": "Avg Playtime",
+        "tickprefix": "",
+        "ticksuffix": "h",
+    },
+    "avg_review_score_pct": {
+        "label": "Avg User Score (%)",
+        "short_label": "Avg User Score",
+        "tickprefix": "",
+        "ticksuffix": "%",
+    },
+    "avg_price": {
+        "label": "Avg Price ($ USD)",
+        "short_label": "Avg Price",
+        "tickprefix": "$",
+        "ticksuffix": "",
+    },
+    "avg_hours_per_dollar": {
+        "label": "Value (Hours per $)",
+        "short_label": "Value (hrs/$)",
+        "tickprefix": "",
+        "ticksuffix": "",
+    },
+    "game_count": {
+        "label": "Number of Games",
+        "short_label": "Games",
+        "tickprefix": "",
+        "ticksuffix": "",
+    },
+    "indie_share_pct": {
+        "label": "Indie Share (%)",
+        "short_label": "Indie Share",
+        "tickprefix": "",
+        "ticksuffix": "%",
+    },
+}
+
+STUDIO_COMPARISON_METRICS: dict[str, dict[str, str]] = {
+    "avg_price": {
+        "label": "Avg Price ($ USD)",
+        "short_label": "Avg Price",
+        "tickprefix": "$",
+        "ticksuffix": "",
+    },
+    "avg_review_score_pct": {
+        "label": "Avg User Score (%)",
+        "short_label": "Avg User Score",
+        "tickprefix": "",
+        "ticksuffix": "%",
+    },
+    "avg_playtime_hours": {
+        "label": "Avg Playtime (Hours)",
+        "short_label": "Avg Playtime",
+        "tickprefix": "",
+        "ticksuffix": "h",
+    },
+    "avg_hours_per_dollar": {
+        "label": "Value (Hours per $)",
+        "short_label": "Value (hrs/$)",
+        "tickprefix": "",
+        "ticksuffix": "",
+    },
+    "game_count": {
+        "label": "Number of Games",
+        "short_label": "Games",
+        "tickprefix": "",
+        "ticksuffix": "",
+    },
+}
+
+
+def _format_landscape_value(metric_col: str, val: float) -> str:
+    """Format aggregated landscape values consistently for bar labels and tooltips."""
+    if metric_col == "avg_price":
+        return f"${val:.2f}"
+    if metric_col in ("avg_review_score_pct", "indie_share_pct"):
+        return f"{val:.1f}%"
+    if metric_col == "avg_playtime_hours":
+        return f"{val:.1f}h"
+    if metric_col == "avg_hours_per_dollar":
+        return f"{val:.2f} hrs/$"
+    if metric_col == "game_count":
+        return f"{val:,.0f}"
+    return f"{val:.2f}"
+
+
+def build_genre_ranking_figure(
+    genre_df: pd.DataFrame,
+    metric_col: str = "avg_playtime_hours",
+) -> go.Figure | None:
+    """
+    Build a Horizontal Genre Ranking Bar Chart sorted descending by `metric_col`.
+    Highlights the leading genre in deep teal (#16624f) and shows full genre metrics on hover.
+    """
+    if genre_df.empty or metric_col not in genre_df.columns:
+        return None
+
+    spec = GENRE_RANKING_METRICS[metric_col]
+    plot_df = genre_df.copy()
+    plot_df[metric_col] = pd.to_numeric(plot_df[metric_col], errors="coerce")
+    plot_df = plot_df.dropna(subset=[metric_col])
+    if plot_df.empty:
+        return None
+
+    # Sort ascending so the highest-ranked genre appears at the top of the horizontal bar chart
+    plot_df = plot_df.sort_values(metric_col, ascending=True).reset_index(drop=True)
+
+    max_val = float(plot_df[metric_col].max())
+    bar_colors = [
+        DESIGN_TOKENS["accent"] if idx == len(plot_df) - 1 else "#8eb4a8"
+        for idx in range(len(plot_df))
+    ]
+    text_labels = [_format_landscape_value(metric_col, float(v)) for v in plot_df[metric_col]]
+
+    custom_data = np.column_stack(
+        [
+            plot_df["game_count"].fillna(0).astype(int),
+            plot_df["avg_review_score_pct"].apply(
+                lambda v: f"{float(v):.1f}%" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_metacritic_score"].apply(
+                lambda v: f"{float(v):.0f}/100" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_playtime_hours"].apply(
+                lambda v: f"{float(v):.1f}h" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_price"].apply(
+                lambda v: f"${float(v):.2f}" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_hours_per_dollar"].apply(
+                lambda v: f"{float(v):.2f} hrs/$" if pd.notna(v) else "—"
+            ),
+            plot_df["indie_share_pct"].apply(
+                lambda v: f"{float(v):.1f}%" if pd.notna(v) else "—"
+            ),
+        ]
+    )
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                x=plot_df[metric_col],
+                y=plot_df["genre"],
+                orientation="h",
+                marker=dict(color=bar_colors, line=dict(width=0)),
+                text=text_labels,
+                textposition="outside",
+                textfont=dict(
+                    family=DESIGN_TOKENS["font_mono"],
+                    size=11.5,
+                    color=DESIGN_TOKENS["text_soft"],
+                ),
+                cliponaxis=False,
+                customdata=custom_data,
+                hovertemplate=(
+                    "<b>%{y}</b><br>"
+                    "Games: <b>%{customdata[0]:,}</b> · Indie Share: <b>%{customdata[6]}</b><br>"
+                    "Avg User Score: <b>%{customdata[1]}</b> · Metacritic: <b>%{customdata[2]}</b><br>"
+                    "Avg Playtime: <b>%{customdata[3]}</b> · Avg Price: <b>%{customdata[4]}</b><br>"
+                    "Value: <b>%{customdata[5]}</b>"
+                    "<extra></extra>"
+                ),
+            )
+        ]
+    )
+
+    apply_portfolio_plotly_theme(fig)
+    chart_height = max(360, min(520, 44 * len(plot_df) + 84))
+    fig.update_layout(
+        height=chart_height,
+        margin=dict(l=16, r=76, t=20, b=48),
+        showlegend=False,
+        bargap=0.28,
+    )
+    fig.update_xaxes(
+        title_text=spec["label"],
+        tickprefix=spec["tickprefix"],
+        ticksuffix=spec["ticksuffix"],
+        range=[0, max_val * 1.22 if max_val > 0 else 1.0],
+    )
+    fig.update_yaxes(
+        title_text="",
+        showgrid=False,
+        automargin=True,
+        tickfont=dict(
+            family=DESIGN_TOKENS["font_body"],
+            size=12.5,
+            color=DESIGN_TOKENS["text"],
+        ),
+    )
+    return fig
+
+
+def build_genre_bubble_matrix_figure(genre_df: pd.DataFrame) -> go.Figure | None:
+    """
+    Build a Genre Bubble Matrix plotting Avg Playtime (X) vs. Avg User Score (Y),
+    with bubble size proportional to Game Count and direct genre labels.
+    """
+    required = ("genre", "avg_playtime_hours", "avg_review_score_pct", "game_count")
+    if genre_df.empty or any(col not in genre_df.columns for col in required):
+        return None
+
+    plot_df = genre_df.copy()
+    for col in ("avg_playtime_hours", "avg_review_score_pct", "game_count"):
+        plot_df[col] = pd.to_numeric(plot_df[col], errors="coerce")
+    plot_df = plot_df.dropna(subset=["avg_playtime_hours", "avg_review_score_pct", "game_count"])
+    plot_df = plot_df[plot_df["game_count"] > 0].reset_index(drop=True)
+    if plot_df.empty:
+        return None
+
+    counts = plot_df["game_count"].to_numpy(dtype=float)
+    sqrt_counts = np.sqrt(counts)
+    min_s, max_s = float(sqrt_counts.min()), float(sqrt_counts.max())
+    if max_s > min_s:
+        marker_sizes = 18.0 + ((sqrt_counts - min_s) / (max_s - min_s)) * 34.0
+    else:
+        marker_sizes = np.full(len(plot_df), 30.0)
+
+    colors = [
+        GENRE_COLOR_SEQUENCE[i % len(GENRE_COLOR_SEQUENCE)] for i in range(len(plot_df))
+    ]
+
+    custom_data = np.column_stack(
+        [
+            plot_df["game_count"].astype(int),
+            plot_df["avg_playtime_hours"].apply(lambda v: f"{float(v):.1f}h"),
+            plot_df["avg_review_score_pct"].apply(lambda v: f"{float(v):.1f}%"),
+            plot_df["avg_price"].apply(
+                lambda v: f"${float(v):.2f}" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_hours_per_dollar"].apply(
+                lambda v: f"{float(v):.2f} hrs/$" if pd.notna(v) else "—"
+            ),
+            plot_df["indie_share_pct"].apply(
+                lambda v: f"{float(v):.1f}%" if pd.notna(v) else "—"
+            ),
+        ]
+    )
+
+    fig = go.Figure(
+        data=[
+            go.Scatter(
+                x=plot_df["avg_playtime_hours"],
+                y=plot_df["avg_review_score_pct"],
+                mode="markers+text",
+                text=plot_df["genre"],
+                textposition="top center",
+                textfont=dict(
+                    family=DESIGN_TOKENS["font_body"],
+                    size=11.5,
+                    color=DESIGN_TOKENS["text"],
+                ),
+                marker=dict(
+                    size=marker_sizes,
+                    color=colors,
+                    opacity=0.82,
+                    line=dict(width=1.4, color="#ffffff"),
+                ),
+                customdata=custom_data,
+                hovertemplate=(
+                    "<b>%{text}</b><br>"
+                    "Games: <b>%{customdata[0]:,}</b> · Indie Share: <b>%{customdata[5]}</b><br>"
+                    "Avg Playtime: <b>%{customdata[1]}</b> · Avg User Score: <b>%{customdata[2]}</b><br>"
+                    "Avg Price: <b>%{customdata[3]}</b> · Value: <b>%{customdata[4]}</b>"
+                    "<extra></extra>"
+                ),
+            )
+        ]
+    )
+
+    apply_portfolio_plotly_theme(fig)
+    fig.update_layout(
+        height=440,
+        margin=dict(l=56, r=28, t=24, b=52),
+        showlegend=False,
+    )
+
+    # Pad X & Y ranges so large bubbles and direct text labels never clip at edges
+    x_min, x_max = float(plot_df["avg_playtime_hours"].min()), float(plot_df["avg_playtime_hours"].max())
+    y_min, y_max = float(plot_df["avg_review_score_pct"].min()), float(plot_df["avg_review_score_pct"].max())
+    x_span = max(x_max - x_min, 4.0)
+    y_span = max(y_max - y_min, 4.0)
+
+    fig.update_xaxes(
+        title_text="Avg Playtime (Hours)",
+        ticksuffix="h",
+        range=[max(0.0, x_min - x_span * 0.18), x_max + x_span * 0.22],
+    )
+    fig.update_yaxes(
+        title_text="Avg User Score (%)",
+        ticksuffix="%",
+        range=[max(0.0, y_min - y_span * 0.22), min(101.5, y_max + y_span * 0.28)],
+    )
+
+    # Dashed median guides when at least 2 genres exist
+    if len(plot_df) >= 2:
+        med_x = float(plot_df["avg_playtime_hours"].median())
+        med_y = float(plot_df["avg_review_score_pct"].median())
+        fig.add_shape(
+            type="line",
+            xref="x",
+            yref="paper",
+            x0=med_x,
+            x1=med_x,
+            y0=0.0,
+            y1=1.0,
+            line=dict(color=DESIGN_TOKENS["text_muted"], width=1.2, dash="dot"),
+            opacity=0.5,
+            layer="below",
+        )
+        fig.add_shape(
+            type="line",
+            xref="paper",
+            yref="y",
+            x0=0.0,
+            x1=1.0,
+            y0=med_y,
+            y1=med_y,
+            line=dict(color=DESIGN_TOKENS["text_muted"], width=1.2, dash="dot"),
+            opacity=0.5,
+            layer="below",
+        )
+        fig.add_annotation(
+            xref="paper",
+            yref="paper",
+            x=0.98,
+            y=0.97,
+            text="High Playtime · High Score",
+            showarrow=False,
+            xanchor="right",
+            yanchor="top",
+            font=dict(
+                family=DESIGN_TOKENS["font_mono"],
+                size=10.5,
+                color=DESIGN_TOKENS["accent"],
+            ),
+            bgcolor="rgba(255,255,255,0.82)",
+            borderpad=3,
+        )
+
+    return fig
+
+
+def build_studio_comparison_figure(
+    studio_df: pd.DataFrame,
+    metric_col: str = "avg_price",
+) -> go.Figure | None:
+    """
+    Build a Studio Tier comparison bar chart (Indie vs. AA vs. AAA) using
+    the signature STUDIO_TIER_COLORS palette.
+    """
+    if studio_df.empty or metric_col not in studio_df.columns:
+        return None
+
+    spec = STUDIO_COMPARISON_METRICS[metric_col]
+    plot_df = studio_df.copy()
+    plot_df[metric_col] = pd.to_numeric(plot_df[metric_col], errors="coerce")
+    plot_df = plot_df.dropna(subset=[metric_col])
+    if plot_df.empty:
+        return None
+
+    order_map = {tier: idx for idx, tier in enumerate(STUDIO_TIER_ORDER)}
+    plot_df["_order"] = plot_df["studio_tier"].map(lambda t: order_map.get(t, 99))
+    plot_df = plot_df.sort_values("_order").reset_index(drop=True)
+
+    max_val = float(plot_df[metric_col].max())
+    bar_colors = [
+        STUDIO_TIER_COLORS.get(tier, DESIGN_TOKENS["accent"])
+        for tier in plot_df["studio_tier"]
+    ]
+    text_labels = [_format_landscape_value(metric_col, float(v)) for v in plot_df[metric_col]]
+
+    custom_data = np.column_stack(
+        [
+            plot_df["game_count"].fillna(0).astype(int),
+            plot_df["avg_price"].apply(
+                lambda v: f"${float(v):.2f}" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_review_score_pct"].apply(
+                lambda v: f"{float(v):.1f}%" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_metacritic_score"].apply(
+                lambda v: f"{float(v):.0f}/100" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_playtime_hours"].apply(
+                lambda v: f"{float(v):.1f}h" if pd.notna(v) else "—"
+            ),
+            plot_df["avg_hours_per_dollar"].apply(
+                lambda v: f"{float(v):.2f} hrs/$" if pd.notna(v) else "—"
+            ),
+        ]
+    )
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                x=plot_df["studio_tier"],
+                y=plot_df[metric_col],
+                marker=dict(color=bar_colors, line=dict(width=0)),
+                width=0.52,
+                text=text_labels,
+                textposition="outside",
+                textfont=dict(
+                    family=DESIGN_TOKENS["font_mono"],
+                    size=12,
+                    color=DESIGN_TOKENS["text"],
+                ),
+                cliponaxis=False,
+                customdata=custom_data,
+                hovertemplate=(
+                    "<b>%{x} Studios</b><br>"
+                    "Games: <b>%{customdata[0]:,}</b><br>"
+                    "Avg Price: <b>%{customdata[1]}</b> · Avg Playtime: <b>%{customdata[4]}</b><br>"
+                    "Avg User Score: <b>%{customdata[2]}</b> · Metacritic: <b>%{customdata[3]}</b><br>"
+                    "Value: <b>%{customdata[5]}</b>"
+                    "<extra></extra>"
+                ),
+            )
+        ]
+    )
+
+    apply_portfolio_plotly_theme(fig)
+    fig.update_layout(
+        height=340,
+        margin=dict(l=52, r=20, t=28, b=42),
+        showlegend=False,
+    )
+    fig.update_xaxes(
+        title_text="",
+        showgrid=False,
+        tickfont=dict(
+            family=DESIGN_TOKENS["font_body"],
+            size=13,
+            color=DESIGN_TOKENS["text"],
+        ),
+    )
+    fig.update_yaxes(
+        title_text=spec["label"],
+        tickprefix=spec["tickprefix"],
+        ticksuffix=spec["ticksuffix"],
+        range=[0, max_val * 1.22 if max_val > 0 else 1.0],
+    )
+    return fig
+

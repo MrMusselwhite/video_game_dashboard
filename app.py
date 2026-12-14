@@ -11,11 +11,17 @@ import math
 import streamlit as st
 
 from src.charts import (
+    GENRE_RANKING_METRICS,
     SCATTER_COLOR_OPTIONS,
     SCATTER_NUMERIC_METRICS,
     SCATTER_PRESETS,
     SCATTER_SIZE_OPTIONS,
+    STUDIO_COMPARISON_METRICS,
+    STUDIO_TIER_COLORS,
+    build_genre_bubble_matrix_figure,
+    build_genre_ranking_figure,
     build_scatter_figure,
+    build_studio_comparison_figure,
     detect_matching_preset,
 )
 from src.sql_queries import (
@@ -23,7 +29,9 @@ from src.sql_queries import (
     GameFilterParams,
     get_filter_metadata,
     query_games_explorer,
+    query_genre_landscape,
     query_kpi_summary,
+    query_studio_tier_comparison,
 )
 
 # st.set_page_config must be the very first Streamlit command called in the script.
@@ -371,6 +379,89 @@ def inject_design_system_css() -> None:
             white-space: nowrap;
         }
 
+        /* Tab 3 Genre & Studio Landscape */
+        .landscape-section-title {
+            font-family: var(--font-body);
+            font-size: 1.12rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: var(--color-text);
+            margin: 0.2rem 0 0.15rem 0;
+        }
+
+        .landscape-section-sub {
+            font-size: 0.86rem;
+            color: var(--color-text-muted);
+            margin: 0 0 0.75rem 0;
+        }
+
+        .studio-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+            gap: 0.85rem;
+            margin: 0.35rem 0 1rem 0;
+        }
+
+        .studio-card {
+            background-color: var(--color-surface);
+            border: 1px solid var(--color-border);
+            border-top-width: 4px;
+            border-radius: var(--radius-sm);
+            padding: 0.95rem 1.05rem;
+        }
+
+        .studio-card__header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 0.5rem;
+            margin-bottom: 0.65rem;
+            padding-bottom: 0.5rem;
+            border-bottom: 1px solid var(--color-border);
+        }
+
+        .studio-card__tier {
+            font-family: var(--font-body);
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--color-text);
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+        }
+
+        .studio-card__dot {
+            width: 0.6rem;
+            height: 0.6rem;
+            border-radius: 999px;
+            display: inline-block;
+            flex-shrink: 0;
+        }
+
+        .studio-card__share {
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+            color: var(--color-text-muted);
+        }
+
+        .studio-stat-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            padding: 0.22rem 0;
+            font-size: 0.85rem;
+        }
+
+        .studio-stat-row__label {
+            color: var(--color-text-muted);
+        }
+
+        .studio-stat-row__val {
+            font-family: var(--font-mono);
+            font-weight: 600;
+            color: var(--color-text);
+        }
+
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
                 transition-duration: 0.01ms !important;
@@ -390,6 +481,70 @@ def load_metadata() -> dict:
     so we don't re-query static dropdown options on every user click.
     """
     return get_filter_metadata()
+
+
+def _filters_to_cache_key(filters: GameFilterParams) -> tuple:
+    """Convert mutable GameFilterParams lists into a hashable cache key for @st.cache_data."""
+    return (
+        tuple(filters.studio_tiers),
+        filters.indie_mode,
+        tuple(filters.genres),
+        tuple(filters.player_modes),
+        filters.max_price,
+        filters.free_only,
+        filters.min_playtime_hours,
+        filters.max_playtime_hours,
+        tuple(filters.playtime_tiers),
+        filters.min_review_score_pct,
+        filters.min_total_reviews,
+        filters.min_metacritic,
+        filters.release_year_range,
+        filters.search_query,
+    )
+
+
+def _filters_from_cache_key(key: tuple) -> GameFilterParams:
+    """Reconstruct GameFilterParams from its immutable cache key."""
+    return GameFilterParams(
+        studio_tiers=list(key[0]),
+        indie_mode=key[1],
+        genres=list(key[2]),
+        player_modes=list(key[3]),
+        max_price=key[4],
+        free_only=key[5],
+        min_playtime_hours=key[6],
+        max_playtime_hours=key[7],
+        playtime_tiers=list(key[8]),
+        min_review_score_pct=key[9],
+        min_total_reviews=key[10],
+        min_metacritic=key[11],
+        release_year_range=key[12],
+        search_query=key[13],
+    )
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def cached_kpi_summary(filter_key: tuple) -> tuple[dict, str]:
+    """Cached wrapper for query_kpi_summary to avoid redundant SQLite reads on UI interactions."""
+    return query_kpi_summary(_filters_from_cache_key(filter_key))
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def cached_games_explorer(filter_key: tuple, sort_by: str):
+    """Cached wrapper for query_games_explorer so modal/tab/preset clicks are instant."""
+    return query_games_explorer(_filters_from_cache_key(filter_key), sort_by=sort_by, limit=None)
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def cached_genre_landscape(filter_key: tuple):
+    """Cached wrapper for Phase 5 genre SQL aggregation."""
+    return query_genre_landscape(_filters_from_cache_key(filter_key))
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def cached_studio_tier_comparison(filter_key: tuple):
+    """Cached wrapper for Phase 5 studio tier SQL aggregation."""
+    return query_studio_tier_comparison(_filters_from_cache_key(filter_key))
 
 
 def format_price_display(price_val: object, is_free: int) -> tuple[str, str]:
@@ -469,7 +624,7 @@ def render_sidebar(meta: dict) -> tuple[GameFilterParams, str]:
     st.sidebar.button(
         "↺ Reset All Filters",
         on_click=reset_all_filters,
-        use_container_width=True,
+        width="stretch",
     )
 
     # 1. Search by Game Title or Developer
@@ -602,7 +757,7 @@ def render_header_and_kpis(kpi: dict, total_catalog: int, executed_sql: str) -> 
             </div>
             <div class="portfolio-header__links">
                 <a class="portfolio-btn portfolio-btn--primary"
-                   href="https://github.com/MrMusselwhite/video_game_dashdashboard"
+                   href="https://github.com/MrMusselwhite/video_game_dashboard"
                    target="_blank" rel="noopener noreferrer">
                    GitHub Repository ↗
                 </a>
@@ -810,7 +965,7 @@ def render_game_explorer_tab(
                 "🔍 View more details",
                 key="reopen_selected_game_modal",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
             )
 
         # Open the modal automatically when a NEW row is selected, or when 'View more details' is clicked.
@@ -851,7 +1006,7 @@ def render_game_explorer_tab(
         key="explorer_table",
         on_select="rerun",
         selection_mode="single-row",
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         height=620,
         row_height=54,
@@ -1181,14 +1336,197 @@ def render_scatter_tab(
     return modal_game
 
 
+def _fmt_opt(val: object, fmt: str, fallback: str = "—") -> str:
+    """Safely format an optional numeric value that may be None or NaN."""
+    if val is None or (isinstance(val, float) and math.isnan(val)):
+        return fallback
+    try:
+        return fmt.format(float(val))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def render_landscape_tab(
+    genre_df,
+    genre_sql: str,
+    studio_df,
+    studio_sql: str,
+) -> None:
+    """
+    Render Tab 3: 'Genre & Studio Landscape' with:
+      - Horizontal Genre Ranking Bar Chart (metric-selectable)
+      - Genre Bubble Matrix (Avg Playtime vs. Avg User Score, sized by Game Count)
+      - Indie vs. AA vs. AAA Studio Comparison cards & chart
+      - Live SQL expander exposing the underlying JOIN + GROUP BY queries
+    """
+    if genre_df.empty and studio_df.empty:
+        st.warning(
+            "No games matched your current filter combination. "
+            "Try broadening your price, playtime, or genre filters in the sidebar."
+        )
+        return
+
+    # 1. Genre Market Landscape (Ranking Bar + Bubble Matrix)
+    with st.container(border=True):
+        st.markdown(
+            '<div class="landscape-section-title">Gameplay Genre Landscape</div>'
+            '<p class="landscape-section-sub">'
+            "Aggregated across Steam's normalized <code>game_genres</code> bridge table "
+            "(minimum 5 matching games per genre). All charts react live to sidebar filters."
+            "</p>",
+            unsafe_allow_html=True,
+        )
+
+        if genre_df.empty:
+            st.info(
+                "Fewer than 5 matching games per genre under your current filters. "
+                "Broaden your filters to view genre-level aggregations."
+            )
+        else:
+            col_rank, col_matrix = st.columns([1.05, 1.15], gap="large")
+
+            with col_rank:
+                ranking_metric_keys = list(GENRE_RANKING_METRICS.keys())
+                selected_genre_metric = st.selectbox(
+                    "Rank Genres By",
+                    options=ranking_metric_keys,
+                    index=0,
+                    format_func=lambda k: GENRE_RANKING_METRICS[k]["label"],
+                    key="landscape_genre_metric",
+                )
+                rank_fig = build_genre_ranking_figure(genre_df, metric_col=selected_genre_metric)
+                if rank_fig is None:
+                    st.info(
+                        f"No valid values available for **{GENRE_RANKING_METRICS[selected_genre_metric]['label']}** "
+                        "under your current filters (e.g., Value hrs/$ requires paid games ≥ $1)."
+                    )
+                else:
+                    st.plotly_chart(
+                        rank_fig,
+                        key="landscape_genre_bar",
+                        width="stretch",
+                        theme=None,
+                        config={"displayModeBar": False},
+                    )
+
+            with col_matrix:
+                st.markdown(
+                    "<div style='font-size:0.875rem; font-weight:500; color:#34363a; "
+                    "margin-bottom:0.35rem;'>Genre Bubble Matrix — Playtime vs. User Score</div>",
+                    unsafe_allow_html=True,
+                )
+                st.caption(
+                    "Bubble size scales with number of matching games · Dashed lines mark genre medians."
+                )
+                matrix_fig = build_genre_bubble_matrix_figure(genre_df)
+                if matrix_fig is None:
+                    st.info("Not enough genre data to render the bubble matrix under current filters.")
+                else:
+                    st.plotly_chart(
+                        matrix_fig,
+                        key="landscape_genre_matrix",
+                        width="stretch",
+                        theme=None,
+                        config={
+                            "displaylogo": False,
+                            "modeBarButtonsToRemove": ["lasso2d", "select2d", "autoScale2d"],
+                        },
+                    )
+
+    # 2. Indie vs. AA vs. AAA Studio Comparison (Cards + Matching Bar Chart in one panel)
+    with st.container(border=True):
+        st.markdown(
+            '<div class="landscape-section-title">Indie vs. AA vs. AAA Studio Comparison</div>'
+            '<p class="landscape-section-sub">'
+            "Summary breakdown and side-by-side chart comparing pricing, player reception, "
+            "critic scores, playtime engagement, and value across selected studio tiers."
+            "</p>",
+            unsafe_allow_html=True,
+        )
+
+        if studio_df.empty:
+            st.info("No studio tier data available for the current filters.")
+        else:
+            total_tier_games = int(studio_df["game_count"].sum()) or 1
+            cards_html: list[str] = []
+            for _, row in studio_df.iterrows():
+                tier = str(row["studio_tier"])
+                accent_color = STUDIO_TIER_COLORS.get(tier, "#16624f")
+                cnt = int(row["game_count"])
+                share_pct = (cnt / total_tier_games) * 100.0
+                avg_price_str = _fmt_opt(row.get("avg_price"), "${:.2f}")
+                avg_score_str = _fmt_opt(row.get("avg_review_score_pct"), "{:.1f}%")
+                avg_meta_str = _fmt_opt(row.get("avg_metacritic_score"), "{:.0f} / 100")
+                avg_play_str = _fmt_opt(row.get("avg_playtime_hours"), "{:.1f} hrs")
+                avg_hpd_str = _fmt_opt(row.get("avg_hours_per_dollar"), "{:.2f} hrs/$")
+
+                cards_html.append(
+                    f'<div class="studio-card" style="border-top-color: {accent_color};">'
+                    f'<div class="studio-card__header">'
+                    f'<span class="studio-card__tier">'
+                    f'<span class="studio-card__dot" style="background-color: {accent_color};"></span>'
+                    f"{html.escape(tier)}"
+                    f"</span>"
+                    f'<span class="studio-card__share">{cnt:,} games ({share_pct:.1f}%)</span>'
+                    f"</div>"
+                    f'<div class="studio-stat-row"><span class="studio-stat-row__label">Avg User Score</span><span class="studio-stat-row__val">{avg_score_str}</span></div>'
+                    f'<div class="studio-stat-row"><span class="studio-stat-row__label">Avg Metacritic</span><span class="studio-stat-row__val">{avg_meta_str}</span></div>'
+                    f'<div class="studio-stat-row"><span class="studio-stat-row__label">Avg Price</span><span class="studio-stat-row__val">{avg_price_str}</span></div>'
+                    f'<div class="studio-stat-row"><span class="studio-stat-row__label">Avg Playtime</span><span class="studio-stat-row__val">{avg_play_str}</span></div>'
+                    f'<div class="studio-stat-row"><span class="studio-stat-row__label">Avg Value</span><span class="studio-stat-row__val">{avg_hpd_str}</span></div>'
+                    f"</div>"
+                )
+
+            st.markdown(
+                f'<section class="studio-grid" aria-label="Studio Tier Summary">{"".join(cards_html)}</section>',
+                unsafe_allow_html=True,
+            )
+
+            ctrl_col, _ = st.columns([1.1, 2.2])
+            with ctrl_col:
+                studio_metric_keys = list(STUDIO_COMPARISON_METRICS.keys())
+                selected_studio_metric = st.selectbox(
+                    "Compare Studio Tiers By",
+                    options=studio_metric_keys,
+                    index=0,
+                    format_func=lambda k: STUDIO_COMPARISON_METRICS[k]["label"],
+                    key="landscape_studio_metric",
+                )
+
+            studio_fig = build_studio_comparison_figure(studio_df, metric_col=selected_studio_metric)
+            if studio_fig is None:
+                st.info(
+                    f"No valid values available for **{STUDIO_COMPARISON_METRICS[selected_studio_metric]['label']}** "
+                    "under your current filters."
+                )
+            else:
+                st.plotly_chart(
+                    studio_fig,
+                    key="landscape_studio_bar",
+                    width="stretch",
+                    theme=None,
+                    config={"displayModeBar": False},
+                )
+
+    # 3. Live SQL Transparency Drawer for Tab 3
+    with st.expander("🔍 View Genre & Studio SQL Queries (JOIN + GROUP BY)", expanded=False):
+        st.caption("Genre Landscape query (`INNER JOIN game_genres` + `GROUP BY gg.genre`):")
+        st.code(genre_sql, language="sql")
+        st.caption("Studio Tier Comparison query (`GROUP BY g.studio_tier`):")
+        st.code(studio_sql, language="sql")
+
+
 def main() -> None:
     inject_design_system_css()
     init_scatter_state()
     meta = load_metadata()
     filters, sort_by = render_sidebar(meta)
+    filter_key = _filters_to_cache_key(filters)
 
-    kpi, _ = query_kpi_summary(filters)
-    games_df, executed_sql = query_games_explorer(filters, sort_by=sort_by, limit=None)
+    kpi, _ = cached_kpi_summary(filter_key)
+    games_df, executed_sql = cached_games_explorer(filter_key, sort_by=sort_by)
+    genre_df, genre_sql = cached_genre_landscape(filter_key)
+    studio_df, studio_sql = cached_studio_tier_comparison(filter_key)
 
     render_header_and_kpis(kpi, meta["total_games"], executed_sql)
 
@@ -1207,10 +1545,7 @@ def main() -> None:
         scatter_modal_game = render_scatter_tab(games_df, sort_by)
 
     with tab_landscape:
-        st.info(
-            "Phase 5 (Upcoming): Horizontal Genre Ranking Bar Chart + Genre Bubble Matrix + "
-            "Indie vs. AA vs. AAA Studio Comparison."
-        )
+        render_landscape_tab(genre_df, genre_sql, studio_df, studio_sql)
 
     # Single modal gate guarantees at most one @st.dialog opens per rerun across all tabs
     modal_game = scatter_modal_game or explorer_modal_game
