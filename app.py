@@ -816,8 +816,11 @@ def render_header_and_kpis(kpi: dict, meta: dict, executed_sql: str) -> None:
         f'href="https://github.com/MrMusselwhite/video_game_dashboard" '
         f'target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>'
         f'<a class="portfolio-btn portfolio-btn--secondary" '
+        f'href="https://mrmusselwhite.github.io/Alexander-Musselwhite-Portfolio--Public/blog/steam-game-explorer.html" '
+        f'target="_blank" rel="noopener noreferrer">Blog Post ↗</a>'
+        f'<a class="portfolio-btn portfolio-btn--secondary" '
         f'href="https://github.com/MrMusselwhite" '
-        f'target="_blank" rel="noopener noreferrer">Portfolio Profile ↗</a>'
+        f'target="_blank" rel="noopener noreferrer">GitHub Portfolio Profile ↗</a>'
         f"</div>"
         f"</header>",
         unsafe_allow_html=True,
