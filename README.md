@@ -22,7 +22,7 @@ This project is designed as a public, link-ready portfolio piece (built to be sh
 ## What Has Been Built (Phases 1–6)
 
 ### Phase 1: Data Cleaning & Anti-Shovelware Pipeline (`src/data_pipeline.py`)
-Source dataset: Public Steam Games Dataset (`FronkonGames/steam-games-dataset`, **155,369** raw rows via Hugging Face's auto-converted Parquet shards; snapshot refreshed **14 Dec 2026**, releases through **Nov 2026**).
+Source dataset: Public Steam Games Dataset (`FronkonGames/steam-games-dataset`, **155,369** raw rows via Hugging Face's auto-converted Parquet shards; snapshot refreshed **14 Dec 2026**, releases through **Dec 2026**).
 
 Key cleaning and feature-engineering decisions:
 - **Reproducible One-Command Refresh (`--refresh`):**
@@ -57,7 +57,7 @@ Implemented read-only parameterized SQL functions:
 - `get_filter_metadata()` — populates dynamic filter controls and counts.
 - `query_kpi_summary()` — computes live filtered KPI metrics (`Matching Games`, `Indie Share %`, `Avg User Score`, `Avg Metacritic`, `Avg Playtime`, `Avg Price`).
 - `query_games_explorer()` — powers the full scrollable explorer table and live SQL preview.
-- `query_genre_landscape()` & `query_studio_tier_comparison()` — SQL `JOIN` + `GROUP BY` aggregations ready for Phase 5.
+- `query_genre_landscape()` & `query_studio_tier_comparison()` — SQL `JOIN` + `GROUP BY` aggregations powering Tab 3 (Genre & Studio Landscape).
 
 ### Phase 3: Dashboard Shell & Tab 1 — Game Explorer (`app.py`, `.streamlit/config.toml`)
 - **Focused 6-Filter Sidebar + Reset Button:** Search by Title/Developer, Studio Tier (`Indie` / `AA` / `AAA`), Gameplay Genre, Player Mode & Features, Max Price / Free-to-Play, Average Playtime, Minimum User Score, and Sort Order.
@@ -83,6 +83,8 @@ Implemented read-only parameterized SQL functions:
 ### Phase 6: Cloud Deployment (Streamlit Community Cloud)
 - **Live URL:** [steam-game-explorer-dashboard.streamlit.app](https://steam-game-explorer-dashboard.streamlit.app/), auto-deploying from `main`.
 - **Cloud Reliability Hardening:** Uses cross-platform `.as_uri()` read-only SQLite URI connections wrapped in `contextlib.closing(...)` and RAM-bounded `@st.cache_data` (`max_entries` + `ttl=3600`) for stable performance on Streamlit Community Cloud.
+- **End-to-End Verification:** Verified via automated Streamlit `AppTest` and live browser QA across sidebar filters/reset, Game Explorer row-click modal, scatter presets, Genre & Studio charts, and SQL drawers.
+- **Automated Updates:** Running `python src/data_pipeline.py --refresh` and pushing the updated `data/steam_games.db` to `main` automatically redeploys the live dashboard.
 
 ---
 
@@ -101,6 +103,8 @@ Implemented read-only parameterized SQL functions:
 
 ```text
 video_game_dashboard/
+├── .devcontainer/
+│   └── devcontainer.json    # Cloud devcontainer environment configuration
 ├── .streamlit/
 │   └── config.toml          # Light theme tokens matching Personal-Website (#16624f teal)
 ├── data/
