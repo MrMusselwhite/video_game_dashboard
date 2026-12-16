@@ -1,8 +1,12 @@
 # Steam Video Game Explorer — Interactive Portfolio Dashboard
 
+[![Live Dashboard — Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://steam-game-explorer-dashboard.streamlit.app/)
+
+**Live App:** [steam-game-explorer-dashboard.streamlit.app](https://steam-game-explorer-dashboard.streamlit.app/)
+
 An interactive data analytics dashboard built with **Python**, **SQL (`sqlite3`)**, **Plotly**, and **Streamlit** to help players and analysts explore **22,719 curated Steam video games** by studio tier (`Indie`, `AA`, `AAA`), gameplay genre, player mode, playtime engagement, pricing value, and player vs. critic reception.
 
-> **Status:** Active development — Phases 1–5 complete (Data Pipeline, SQL Query Engine, Interactive Game Explorer, Value vs. Reception Scatter Plot, & Genre & Studio Landscape). Phase 6 (Cloud Deployment & Portfolio Integration) is ready to launch next.
+> **Status:** Live on Streamlit Community Cloud — Phases 1–6 complete (Data Pipeline, SQL Query Engine, Interactive Game Explorer, Value vs. Reception Scatter Plot, Genre & Studio Landscape, & Cloud Deployment).
 
 ---
 
@@ -15,7 +19,7 @@ This project is designed as a public, link-ready portfolio piece (built to be sh
 
 ---
 
-## What Has Been Built So Far (Phases 1–5)
+## What Has Been Built (Phases 1–6)
 
 ### Phase 1: Data Cleaning & Anti-Shovelware Pipeline (`src/data_pipeline.py`)
 Source dataset: Public Steam Games Dataset (`FronkonGames/steam-games-dataset`, **155,369** raw rows via Hugging Face's auto-converted Parquet shards; snapshot refreshed **14 Dec 2026**, releases through **Nov 2026**).
@@ -76,16 +80,20 @@ Implemented read-only parameterized SQL functions:
 - **Genre Bubble Matrix:** Plots `Avg Playtime` vs. `Avg User Score` with bubble size scaled by game count, direct genre labels, and median reference guides.
 - **Indie vs. AA vs. AAA Studio Comparison:** Side-by-side studio tier summary cards and a metric-selectable bar chart powered by `query_studio_tier_comparison()`, plus a collapsible **View Genre & Studio SQL Queries** drawer and `@st.cache_data` query caching for fast cloud performance.
 
+### Phase 6: Cloud Deployment (Streamlit Community Cloud)
+- **Live URL:** [steam-game-explorer-dashboard.streamlit.app](https://steam-game-explorer-dashboard.streamlit.app/), auto-deploying from `main`.
+- **Cloud Reliability Hardening:** Uses cross-platform `.as_uri()` read-only SQLite URI connections wrapped in `contextlib.closing(...)` and RAM-bounded `@st.cache_data` (`max_entries` + `ttl=3600`) for stable performance on Streamlit Community Cloud.
+
 ---
 
-## Upcoming Roadmap (Phase 6)
+## Completed Roadmap (Phases 4–6)
 
 - [x] **Phase 4 — Tab 2 (`📈 Value vs. Reception Scatter`):**
   - Interactive WebGL Plotly scatter plot with **4 one-click User Score Preset Story Buttons**, collapsible **Customize Axes & Display** controls, analytical quadrant/parity overlays, and click-to-modal Game Details.
 - [x] **Phase 5 — Tab 3 (`🗺️ Genre & Studio Landscape`):**
   - **Horizontal Genre Ranking Bar Chart** across 6 metrics, **Genre Bubble Matrix** (`Avg Playtime` vs. `Avg User Score`), **Indie vs. AA vs. AAA Studio Comparison** cards + bar chart, and live `JOIN` + `GROUP BY` SQL drawer.
-- [ ] **Phase 6 — Final Deployment & Portfolio Linking:**
-  - Publish `MrMusselwhite/video_game_dashboard` online (free tier) and link it from LinkedIn and my Personal Website.
+- [x] **Phase 6 — Final Deployment & Portfolio Linking:**
+  - Published live on Streamlit Community Cloud at [steam-game-explorer-dashboard.streamlit.app](https://steam-game-explorer-dashboard.streamlit.app/) with automatic deploys from `main`, ready to link from LinkedIn and my Personal Website.
 
 ---
 
