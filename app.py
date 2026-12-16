@@ -552,25 +552,25 @@ def _filters_from_cache_key(key: tuple) -> GameFilterParams:
     )
 
 
-@st.cache_data(show_spinner=False, max_entries=64)
+@st.cache_data(show_spinner=False, max_entries=32, ttl=3600)
 def cached_kpi_summary(filter_key: tuple) -> tuple[dict, str]:
     """Cached wrapper for query_kpi_summary to avoid redundant SQLite reads on UI interactions."""
     return query_kpi_summary(_filters_from_cache_key(filter_key))
 
 
-@st.cache_data(show_spinner=False, max_entries=32)
+@st.cache_data(show_spinner=False, max_entries=8, ttl=3600)
 def cached_games_explorer(filter_key: tuple, sort_by: str):
     """Cached wrapper for query_games_explorer so modal/tab/preset clicks are instant."""
     return query_games_explorer(_filters_from_cache_key(filter_key), sort_by=sort_by, limit=None)
 
 
-@st.cache_data(show_spinner=False, max_entries=64)
+@st.cache_data(show_spinner=False, max_entries=32, ttl=3600)
 def cached_genre_landscape(filter_key: tuple):
     """Cached wrapper for Phase 5 genre SQL aggregation."""
     return query_genre_landscape(_filters_from_cache_key(filter_key))
 
 
-@st.cache_data(show_spinner=False, max_entries=64)
+@st.cache_data(show_spinner=False, max_entries=32, ttl=3600)
 def cached_studio_tier_comparison(filter_key: tuple):
     """Cached wrapper for Phase 5 studio tier SQL aggregation."""
     return query_studio_tier_comparison(_filters_from_cache_key(filter_key))

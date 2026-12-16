@@ -6,6 +6,7 @@ and generates formatted SQL previews for the portfolio "View Live SQL Query" pan
 
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,7 +54,7 @@ class GameFilterParams:
 
 def get_readonly_connection(db_path: Path = SQLITE_DB_PATH) -> sqlite3.Connection:
     """Open SQLite database in strict read-only URI mode (?mode=ro)."""
-    uri = f"file:{db_path.resolve()}?mode=ro"
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
     return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
 
@@ -164,7 +165,7 @@ def build_where_clause(filters: GameFilterParams) -> tuple[str, list[Any]]:
 
 def get_filter_metadata(db_path: Path = SQLITE_DB_PATH) -> dict[str, Any]:
     """Fetch distinct genres, modes, studio tiers, and numeric bounds for UI controls."""
-    with get_readonly_connection(db_path) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         genres_df = pd.read_sql_query(
             """
             SELECT genre, COUNT(*) AS game_count
@@ -251,7 +252,7 @@ FROM games g
 WHERE {where_sql};
 """.strip()
 
-    with get_readonly_connection(db_path) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         df = pd.read_sql_query(sql, conn, params=params)
 
     row = df.iloc[0].to_dict() if not df.empty else {}
@@ -313,7 +314,7 @@ WHERE {where_sql}
 ORDER BY {order_clause}{limit_clause};
 """.strip()
 
-    with get_readonly_connection(db_path) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         df = pd.read_sql_query(sql, conn, params=query_params)
 
     return df, format_sql_for_display(sql, query_params)
@@ -348,7 +349,7 @@ HAVING COUNT(DISTINCT g.app_id) >= 5
 ORDER BY game_count DESC;
 """.strip()
 
-    with get_readonly_connection(db_path) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         df = pd.read_sql_query(sql, conn, params=params)
 
     return df, format_sql_for_display(sql, params)
@@ -385,7 +386,7 @@ ORDER BY
     END;
 """.strip()
 
-    with get_readonly_connection(db_path) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         df = pd.read_sql_query(sql, conn, params=params)
 
     return df, format_sql_for_display(sql, params)
